@@ -20,9 +20,11 @@ import { raidVerifyHandler } from "./routes/raids.js";
 import raidsRouter from "./routes/raids.js";
 import metaRouter from "./routes/meta.js";
 import socialRouter from "./routes/social.js";
+import rhiveRouter from "./routes/rhive.js";
 import { requireUser } from "./middleware/auth.js";
 import { adminLimiter, raidsSubmitLimiter } from "./middleware/rateLimits.js";
 import { readEscrowUsdcBalance, readOwedObligationsUsdc } from "./services/escrow.js";
+import { broadcastPendingBuybackReceipts } from "./services/rhiveBuybackBroadcast.js";
 
 const allowedOrigins = allowedOriginsSet();
 
@@ -75,6 +77,7 @@ app.use("/api/social", socialRouter);
 app.use("/api/payouts", payoutsRouter);
 app.use("/api/ads", adsRouter);
 app.use("/api/reputation", reputationRouter);
+app.use("/api/rhive", rhiveRouter);
 app.use("/api/projects", projectsRouter);
 app.use("/api/click-links", clickLinksRouter);
 app.use("/api/admin", adminLimiter, adminRouter);
@@ -249,12 +252,22 @@ const maintenance = cron.schedule("*/5 * * * *", () => {
   void runMaintenance();
 });
 
+/** Sunday 21:00 UTC — weekly $RHIVE buyback & burn channel post (pending receipts). */
+const weeklyBuybackBroadcast = cron.schedule("0 21 * * 0", () => {
+  void broadcastPendingBuybackReceipts()
+    .then((count) => {
+      if (count > 0) console.log(`[cron] rhive buyback broadcasts sent: ${count}`);
+    })
+    .catch((error) => console.error("[cron] rhive buyback broadcast failed", error));
+});
+
 const server = app.listen(config.PORT, () => {
   console.log(`[raidhive] listening on ${config.PORT}`);
 });
 
 function shutdown(): void {
   maintenance.stop();
+  weeklyBuybackBroadcast.stop();
   server.close(() => process.exit(0));
 }
 

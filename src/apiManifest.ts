@@ -8,6 +8,13 @@ export const ROUTE_MANIFEST = [
   "POST /api/ads/reserve",
   "POST /api/ads/book",
   "POST /api/ads/clicks",
+  "GET /api/rhive/config",
+  "GET /api/rhive/tier",
+  "GET /api/rhive/me",
+  "POST /api/rhive/sync",
+  "POST /api/rhive/perks/enable",
+  "POST /api/rhive/perks/disable",
+  "GET /api/rhive/campaign-access/:campaignId",
   "GET /api/eligibility/status",
   "POST /api/eligibility/verify",
   "POST /api/verify",
@@ -62,6 +69,9 @@ export const ROUTE_MANIFEST = [
   "POST /api/admin/users/moderate",
   "POST /api/admin/campaigns/status",
   "POST /api/admin/ads/:id/takedown",
+  "GET /api/admin/rhive/revenue-summary",
+  "POST /api/admin/rhive/buyback-receipt",
+  "POST /api/admin/rhive/buyback-receipt/:id/broadcast",
 ] as const;
 
 export function routeManifestForResponse(): { routes: string[] | { count: number }; routeManifestPublic: boolean } {

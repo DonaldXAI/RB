@@ -62,10 +62,23 @@ async function twitterGet<T>(path: string, query: Query = {}): Promise<T> {
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {
-    console.error("[twitter] request failed", error);
+    console.error("[twitter] request failed", path, error);
+    throw new HttpError(503, "X profile lookup is temporarily unavailable");
+  }
+  if (!response.ok) {
+    const bodyText = await response.text().catch(() => "");
+    console.error("[twitter] http error", { path, status: response.status, body: bodyText.slice(0, 300) });
+    if (response.status === 401 || response.status === 403) {
+      throw new HttpError(503, "X data provider rejected the API key (check TWITTERAPI_IO_KEY on Render)");
+    }
+    if (response.status === 402) {
+      throw new HttpError(503, "X data provider billing issue — add credits at twitterapi.io");
+    }
+    if (response.status === 429) {
+      throw new HttpError(503, "X data provider rate limit — wait a few minutes and retry");
+    }
     throw new HttpError(502, "Twitter lookup failed");
   }
-  if (!response.ok) throw new HttpError(502, "Twitter lookup failed");
   return (await response.json()) as T;
 }
 

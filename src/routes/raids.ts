@@ -14,7 +14,10 @@ import {
 } from "../config.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { raidsSubmitLimiter } from "../middleware/rateLimits.js";
+import { canRaidPoolNow, raidPoolClosedReason, rhivePayoutMultiplier } from "../lib/rhiveTier.js";
 import { gradeRaidSubmission } from "../services/openai.js";
+import { afterVerifiedRaid } from "../services/campaignBroadcasts.js";
+import { getRhivePerksContext } from "../services/rhiveProfile.js";
 import { getUserProfile, verifyRaidAction } from "../services/twitter.js";
 
 const router = Router();
@@ -132,6 +135,14 @@ export async function raidVerifyHandler(req: Request, res: Response, next: NextF
     if (campaign.status !== "active") throw new HttpError(409, "Campaign is not active");
     if (Date.parse(campaign.ends_at) <= Date.now()) throw new HttpError(409, "Campaign has ended");
 
+    const rhiveCtx = await getRhivePerksContext(user.id);
+    if (rhiveCtx.perksActive && rhiveCtx.activeTier) {
+      const activatedAtMs = Date.parse(campaign.created_at);
+      if (!canRaidPoolNow(activatedAtMs, rhiveCtx.activeTier)) {
+        throw new HttpError(403, raidPoolClosedReason(rhiveCtx.activeTier));
+      }
+    }
+
     const xProfile = await getUserProfile(xUsername, { requireMinAge: false });
     const minFollowers = Number(campaign.min_followers ?? 0);
     if (xProfile.followers < minFollowers) {
@@ -147,7 +158,9 @@ export async function raidVerifyHandler(req: Request, res: Response, next: NextF
     if (!Number.isFinite(baseRate) || baseRate <= 0) {
       throw new HttpError(400, "Campaign does not pay for this action");
     }
-    const payoutAmount = asUsdc(baseRate * multiplier);
+    const rhiveMult =
+      rhiveCtx.perksActive && rhiveCtx.activeTier ? rhivePayoutMultiplier(rhiveCtx.activeTier) : 1;
+    const payoutAmount = asUsdc(baseRate * multiplier * rhiveMult);
     if (asUsdc(campaign.remaining_budget_usdc) < payoutAmount) {
       throw new HttpError(409, "Campaign budget cannot cover this raid");
     }
@@ -199,6 +212,8 @@ export async function raidVerifyHandler(req: Request, res: Response, next: NextF
       p_vests_at: vestsAt,
     });
     if (created.error) throwDb(created.error, "verify raid");
+
+    void afterVerifiedRaid(campaign.id);
 
     res.status(201).json({
       ok: true,

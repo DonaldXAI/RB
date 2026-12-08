@@ -15,7 +15,9 @@ import {
 import { padAdSections } from "../lib/adSlots.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { adsActionLimiter, adsBookLimiter } from "../middleware/rateLimits.js";
+import { rhiveAdPriceUsdc } from "../lib/rhiveTier.js";
 import { verifyUsdcTransfer } from "../services/helius.js";
+import { getRhivePerksContext } from "../services/rhiveProfile.js";
 
 const router = Router();
 
@@ -32,6 +34,19 @@ const publicAdColumns =
   "id, user_id, headline, image_url, target_url, status, starts_at, ends_at, impressions, clicks, expires_at, created_at";
 
 type AdRow = Record<string, unknown>;
+
+async function adListPriceForUser(
+  userId: string,
+): Promise<{ tier: string; priceUsdc: number; listPriceUsdc: number; rhivePerksActive: boolean }> {
+  const ctx = await getRhivePerksContext(userId);
+  const priceUsdc = ctx.perksActive && ctx.activeTier ? rhiveAdPriceUsdc(AD_PRICE_USDC, ctx.activeTier) : AD_PRICE_USDC;
+  return {
+    tier: ctx.snapshot?.tier ?? "starter",
+    priceUsdc,
+    listPriceUsdc: AD_PRICE_USDC,
+    rhivePerksActive: ctx.perksActive,
+  };
+}
 
 router.get("/slots", async (_req, res, next) => {
   try {
@@ -143,7 +158,15 @@ router.post("/reserve", requireUser, adsBookLimiter, async (req, res, next) => {
       .maybeSingle();
     if (row.error) throwDb(row.error, "load reservation");
 
-    res.status(201).json({ ok: true, reservation: row.data, priceUsdc: AD_PRICE_USDC, durationHours: AD_DURATION_HOURS });
+    const pricing = await adListPriceForUser(user.id);
+    res.status(201).json({
+      ok: true,
+      reservation: row.data,
+      priceUsdc: pricing.priceUsdc,
+      listPriceUsdc: pricing.listPriceUsdc,
+      rhiveTier: pricing.tier,
+      durationHours: AD_DURATION_HOURS,
+    });
   } catch (error) {
     next(error);
   }
@@ -187,8 +210,9 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
     if (used.error) throwDb(used.error, "check ad transaction");
     if (used.data) throw new HttpError(409, "Transaction signature was already used");
 
+    const pricing = await adListPriceForUser(user.id);
     const transfer = await verifyUsdcTransfer(body.txSignature, [
-      { destinationWallet: config.REVENUE_WALLET_ADDRESS, minAmountUsdc: AD_PRICE_USDC },
+      { destinationWallet: config.REVENUE_WALLET_ADDRESS, minAmountUsdc: pricing.priceUsdc },
     ]);
     if (!transfer.verified) throw new HttpError(400, "Ad payment could not be verified");
 

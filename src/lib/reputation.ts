@@ -29,8 +29,11 @@ export function mapReputation(row: Record<string, unknown>) {
     reputationScore: Math.max(0, 100 - strikes * 15),
     level:
       strikes >= 3 ? "restricted" : tier === "gold" ? "elite" : tier === "silver" ? "trusted" : "standard",
+    rhiveTier: (row.rhive_tier as string | null) ?? "starter",
+    rhiveUsdValue: asUsdc(row.rhive_usd_value ?? 0),
+    rhivePerksOptIn: row.rhive_perks_opt_in === true,
   };
 }
 
 export const reputationColumns =
-  "id, x_username, display_name, raider_tier, strikes, x_badge_type, badge_multiplier, x_followers, total_earned_usdc, x_followed, tg_joined, is_banned, verification_status, is_crypto_verified";
+  "id, x_username, display_name, raider_tier, strikes, x_badge_type, badge_multiplier, x_followers, total_earned_usdc, x_followed, tg_joined, is_banned, verification_status, is_crypto_verified, rhive_tier, rhive_usd_value, rhive_perks_opt_in";

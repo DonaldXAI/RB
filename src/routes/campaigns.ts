@@ -18,7 +18,11 @@ import {
 import { mapPublicCampaign, PUBLIC_CAMPAIGN_COLUMNS } from "../lib/campaignPublic.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { campaignsLaunchLimiter } from "../middleware/rateLimits.js";
+import type { RhiveTier } from "../lib/rhiveTier.js";
 import { verifyUsdcCredit } from "../services/helius.js";
+import { afterCampaignActivated } from "../services/campaignBroadcasts.js";
+import { resolveRhiveTierForWallet } from "../services/rhiveBalance.js";
+import { founderRhivePerksOptIn, getRhivePerksContext } from "../services/rhiveProfile.js";
 
 const router = Router();
 
@@ -186,6 +190,16 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
   try {
     const user = currentUser(req);
     const body = parseLaunchBody(req.body);
+    const founderCtx = await getRhivePerksContext(user.id);
+    const founderTier: RhiveTier = founderCtx.activeTier ?? "starter";
+    const launchFees = recalculateCampaignDepositFees(
+      {
+        total_budget_usdc: body.totalBudgetUsdc,
+        boost_fee_usdc: body.boostFeeUsdc,
+        bundle_boost_fee_usdc: body.bundleBoostFeeUsdc,
+      },
+      founderTier,
+    );
     const inserted = await supabase
       .from("campaigns")
       .insert({
@@ -194,7 +208,7 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
         project_name: body.projectName,
         project_handle: body.projectHandle,
         total_budget_usdc: body.totalBudgetUsdc,
-        platform_fee_usdc: body.platformFeeUsdc,
+        platform_fee_usdc: launchFees.platformFeeUsdc,
         boost_fee_usdc: body.boostFeeUsdc,
         bundle_boost_fee_usdc: body.bundleBoostFeeUsdc,
         remaining_budget_usdc: 0,
@@ -218,10 +232,14 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
         .eq("user_id", user.id);
     }
 
-    const fees = recalculateCampaignDepositFees(inserted.data as { total_budget_usdc: number; boost_fee_usdc?: number; bundle_boost_fee_usdc?: number });
+    const fees = recalculateCampaignDepositFees(
+      inserted.data as { total_budget_usdc: number; boost_fee_usdc?: number; bundle_boost_fee_usdc?: number },
+      founderTier,
+    );
     res.status(201).json({
       ok: true,
       campaign: mapPublicCampaign(inserted.data as Record<string, unknown>),
+      founderRhiveTier: founderTier,
       status: "awaiting_deposit",
       deposit: {
         escrowUsdc: fees.escrowUsdc,
@@ -529,7 +547,7 @@ router.post("/verify-deposit", async (req, res, next) => {
       throw new HttpError(409, "Campaign is not awaiting a deposit");
     }
 
-    const fees = recalculateCampaignDepositFees(campaign);
+    const escrowFees = recalculateCampaignDepositFees(campaign);
 
     if (body.revenueTxHash && body.revenueTxHash === body.depositTxHash) {
       depositCheckFailed("Deposit and revenue links must be different transactions");
@@ -539,19 +557,27 @@ router.post("/verify-deposit", async (req, res, next) => {
     if (body.revenueTxHash) await assertSignatureUnused(body.revenueTxHash);
 
     let senderWallet: string | undefined;
+    let fees = escrowFees;
 
     if (body.revenueTxHash) {
-      if (fees.revenueUsdc <= 0) {
-        depositCheckFailed("This campaign does not require a separate revenue transfer");
-      }
       const depositLeg = await verifyUsdcCredit(
         body.depositTxHash,
         config.ESCROW_WALLET_ADDRESS,
-        fees.escrowUsdc,
+        escrowFees.escrowUsdc,
         true,
       );
       if (!depositLeg.verified) {
         depositCheckFailed(depositLeg.error ?? "Escrow transfer could not be verified");
+      }
+      if (!depositLeg.senderWallet) depositCheckFailed("Sender wallet could not be determined");
+
+      const founderOptIn = await founderRhivePerksOptIn(user.id);
+      const founderTier: RhiveTier = founderOptIn
+        ? (await resolveRhiveTierForWallet(depositLeg.senderWallet, { skipCache: true })).tier
+        : "starter";
+      fees = recalculateCampaignDepositFees(campaign, founderTier);
+      if (fees.revenueUsdc <= 0) {
+        depositCheckFailed("This campaign does not require a separate revenue transfer");
       }
 
       const revenueLeg = await verifyUsdcCredit(
@@ -564,7 +590,7 @@ router.post("/verify-deposit", async (req, res, next) => {
         depositCheckFailed(revenueLeg.error ?? "Revenue transfer could not be verified");
       }
 
-      if (!depositLeg.senderWallet || !revenueLeg.senderWallet) {
+      if (!revenueLeg.senderWallet) {
         depositCheckFailed("Sender wallet could not be determined");
       }
       if (depositLeg.senderWallet !== revenueLeg.senderWallet) {
@@ -575,12 +601,20 @@ router.post("/verify-deposit", async (req, res, next) => {
       const depositLeg = await verifyUsdcCredit(
         body.depositTxHash,
         config.ESCROW_WALLET_ADDRESS,
-        fees.escrowUsdc,
+        escrowFees.escrowUsdc,
         true,
       );
       if (!depositLeg.verified) {
         depositCheckFailed(depositLeg.error ?? "Escrow transfer could not be verified");
       }
+      if (!depositLeg.senderWallet) depositCheckFailed("Sender wallet could not be determined");
+
+      const founderOptIn = await founderRhivePerksOptIn(user.id);
+      const founderTier: RhiveTier = founderOptIn
+        ? (await resolveRhiveTierForWallet(depositLeg.senderWallet, { skipCache: true })).tier
+        : "starter";
+      fees = recalculateCampaignDepositFees(campaign, founderTier);
+
       if (fees.revenueUsdc > 0) {
         const revenueLeg = await verifyUsdcCredit(
           body.depositTxHash,
@@ -591,11 +625,7 @@ router.post("/verify-deposit", async (req, res, next) => {
         if (!revenueLeg.verified) {
           depositCheckFailed(revenueLeg.error ?? "Revenue transfer could not be verified");
         }
-        if (
-          depositLeg.senderWallet &&
-          revenueLeg.senderWallet &&
-          depositLeg.senderWallet !== revenueLeg.senderWallet
-        ) {
+        if (revenueLeg.senderWallet && revenueLeg.senderWallet !== depositLeg.senderWallet) {
           depositCheckFailed("Escrow and revenue transfers must share the same sender wallet");
         }
       }
@@ -623,6 +653,8 @@ router.post("/verify-deposit", async (req, res, next) => {
         throw new HttpError(500, "Campaign activated but revenue transaction could not be recorded");
       }
     }
+
+    void afterCampaignActivated(campaign.id);
 
     res.json({
       ok: true,

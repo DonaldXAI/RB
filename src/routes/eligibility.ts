@@ -142,7 +142,12 @@ router.post("/verify", async (req, res, next) => {
 
     const xProfile = await getUserProfile(xUsername, { requireMinAge: false });
     const badge = await persistXBadge(user.id, xProfile.badgeType);
-    const recentTweets = await getRecentUserTweets(xProfile);
+    let recentTweets: string[] = [];
+    try {
+      recentTweets = await getRecentUserTweets(xProfile);
+    } catch (error) {
+      console.warn("[eligibility] recent tweets sample failed; continuing with profile only", error);
+    }
     const activityReview = await assessCryptoActivity(xProfile, recentTweets);
     const followerTarget = minFollowers(badge.xBadgeType);
 

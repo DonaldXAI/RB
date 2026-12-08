@@ -41,6 +41,47 @@
 
 **UI:** Spaces **01–03** = live banners (`visible[]`). **04–06** = queued (`queue[]`). Grey **booked**, highlight **available**. User does not pick a slot number — next opening is automatic after reserve + pay. Upload banner to storage → `imageUrl` (https). Map project name → `headline`.
 
+### $RHIVE tiers (RaidHive only)
+
+**SQL (once):** `sql/profiles_rhive_tier.sql` in Supabase.
+
+**Render env (at token launch):** `RHIVE_MINT_ADDRESS`, optional `RHIVE_SILVER_USD=50`, `RHIVE_GOLD_USD=250`. Until mint is set, tier perks are **off** (starter behavior).
+
+**Optional for users:** $RHIVE does **not** replace eligibility, X follow, Telegram, or X pay badge payouts. Checking tier is optional (`POST /api/rhive/sync`). **Perks apply only after** `POST /api/rhive/perks/enable` (wallet on profile). Without opt-in, raids behave as before (X `badge_multiplier` only, no pool timers, full founder/ad fees).
+
+| Tier | USD held in profile wallet | RaidHive perks (when opted in) |
+|------|----------------------------|----------------|
+| Starter | &lt; $50 | Standard payouts, pool opens last |
+| Silver | ≥ $50 | +5% payout (×1.05 after X badge), pool opens after 10m VIP window |
+| Gold | ≥ $250 | +10% payout, 10m VIP pool, 10% off platform fee + ad slot |
+
+| Route | Purpose |
+|-------|---------|
+| `GET /api/rhive/config` | Public thresholds + perk summary |
+| `GET /api/rhive/tier?wallet=` | Read-only tier lookup (token page / Phantom) |
+| `GET /api/rhive/me` | Auth: cached tier for linked `wallet_address` |
+| `POST /api/rhive/sync` | Auth: optional tier check (display only) |
+| `POST /api/rhive/perks/enable` | Auth: turn on holder perks (refresh tier) |
+| `POST /api/rhive/perks/disable` | Auth: turn off holder perks (X/eligibility unchanged) |
+| `GET /api/rhive/campaign-access/:campaignId` | Auth: `canRaidNow`, `opensAt` (only if opted in) |
+
+**Enforcement (opt-in only):** `POST /api/verify` applies payout bonus + pool windows when `perksActive`. Founder fees / ad discount when founder opted in. `POST /api/ads/book` accepts **$90** USDC for opted-in Gold.
+
+**Lovable:** Settings toggle → `perks/enable` | `perks/disable`; “Check my tier” → `sync` without enabling; show `perksActive` from `GET /api/rhive/me`.
+
+### Telegram channel broadcasts (backend → `@RaidHive` channel)
+
+**SQL:** `sql/campaign_telegram_broadcasts.sql`, `sql/rhive_buyback_receipts.sql`
+
+| Event | Trigger | Button |
+|-------|---------|--------|
+| New raid funded | `verify-deposit` → campaign `active` | Join Raid → `raidhive.xyz/raids/<id>` |
+| Pool ~80% full | verified raid when `remaining ≤ 20%` of budget | Grab Last Slots → same URL |
+| Raid completed | campaign `status=completed` | Launch a Campaign → founders URL |
+| Sunday buyback | Cron + pending `rhive_buyback_receipts` row | Solscan + token.raidhive.xyz |
+
+**Bot:** Telegram bot must be **admin** on the channel (`TELEGRAM_CHANNEL_ID`). **Admin:** `POST /api/admin/rhive/buyback-receipt` (optional `broadcastNow: true`); revenue helper `GET /api/admin/rhive/revenue-summary?periodStart=&periodEnd=`.
+
 ---
 
 ## 1. Campaign & history reads

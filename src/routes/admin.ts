@@ -4,6 +4,11 @@ import { AD_VISIBLE_SLOT_COUNT, asUsdc, HttpError, parseBody, parseParams, supab
 import { logAdminAction, logAdminActionOrThrow } from "../middleware/audit.js";
 import { requireAdmin } from "../middleware/adminAuth.js";
 import { verifyBatchPayoutTx } from "../services/helius.js";
+import {
+  broadcastBuybackReceipt,
+  createBuybackReceipt,
+  sumRaidhiveRevenueUsdc,
+} from "../services/rhiveBuybackBroadcast.js";
 
 const router = Router();
 // Admin auth is SIWS (x-admin-* headers) only. Bearer tokens are ignored and must not grant access.
@@ -386,6 +391,75 @@ router.post("/ads/:id/takedown", async (req, res, next) => {
     });
 
     res.json({ ok: true, refunded: refunded.data, promoted });
+  } catch (error) {
+    next(error);
+  }
+});
+
+const isoDateTime = z.string().datetime();
+const burnTx = z.string().trim().regex(/^[1-9A-HJ-NP-Za-km-z]{64,128}$/);
+
+router.get("/rhive/revenue-summary", async (req, res, next) => {
+  try {
+    const query = parseBody(
+      z.object({
+        periodStart: isoDateTime,
+        periodEnd: isoDateTime,
+      }),
+      {
+        periodStart: String(req.query.periodStart ?? ""),
+        periodEnd: String(req.query.periodEnd ?? ""),
+      },
+    );
+    const raidhiveRevenueUsdc = await sumRaidhiveRevenueUsdc(query.periodStart, query.periodEnd);
+    res.json({ ok: true, raidhiveRevenueUsdc, periodStart: query.periodStart, periodEnd: query.periodEnd });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/rhive/buyback-receipt", async (req, res, next) => {
+  try {
+    const body = parseBody(
+      z.object({
+        periodStart: isoDateTime,
+        periodEnd: isoDateTime,
+        raidhiveRevenueUsdc: z.coerce.number().nonnegative(),
+        rhiveBoughtBack: z.coerce.number().nonnegative(),
+        rhiveBurned: z.coerce.number().nonnegative(),
+        burnTxSignature: burnTx,
+        broadcastNow: z.boolean().optional().default(false),
+      }),
+      req.body,
+    );
+    const id = await createBuybackReceipt({
+      periodStart: body.periodStart,
+      periodEnd: body.periodEnd,
+      raidhiveRevenueUsdc: body.raidhiveRevenueUsdc,
+      rhiveBoughtBack: body.rhiveBoughtBack,
+      rhiveBurned: body.rhiveBurned,
+      burnTxSignature: body.burnTxSignature,
+    });
+    let telegramSent = false;
+    if (body.broadcastNow) {
+      telegramSent = await broadcastBuybackReceipt(id);
+    }
+    await logAdminAction(req, "rhive.buyback_receipt", "rhive_buyback_receipt", id, {
+      broadcastNow: body.broadcastNow,
+      telegramSent,
+    });
+    res.status(201).json({ ok: true, receiptId: id, telegramSent });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/rhive/buyback-receipt/:id/broadcast", async (req, res, next) => {
+  try {
+    const id = parseParams(z.string().uuid(), req.params.id);
+    const telegramSent = await broadcastBuybackReceipt(id);
+    await logAdminAction(req, "rhive.buyback_broadcast", "rhive_buyback_receipt", id, { telegramSent });
+    res.json({ ok: true, telegramSent });
   } catch (error) {
     next(error);
   }

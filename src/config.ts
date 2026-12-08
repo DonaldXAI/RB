@@ -9,6 +9,7 @@ if (typeof globalThis.WebSocket === "undefined") {
 import bs58 from "bs58";
 import OpenAI from "openai";
 import { z } from "zod";
+import { rhiveFounderFeeDiscountRate, type RhiveTier } from "./lib/rhiveTier.js";
 import { assertKeylessEnvironment, assertProductionOrigins } from "./security/keylessEnv.js";
 
 export const MAINNET_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -30,6 +31,10 @@ const EnvSchema = z.object({
   ADMIN_TELEGRAM_CHAT_ID: z.string().min(1).optional(),
   /** Comma-separated https origins (e.g. Lovable preview URLs). */
   CORS_EXTRA_ORIGINS: z.string().optional().default(""),
+  /** Set when $RHIVE CA is live on mainnet. Tier checks stay disabled until set. */
+  RHIVE_MINT_ADDRESS: z.string().min(32).optional(),
+  RHIVE_SILVER_USD: z.coerce.number().positive().default(50),
+  RHIVE_GOLD_USD: z.coerce.number().positive().default(250),
 });
 
 function parseCorsExtraOrigins(raw: string): string[] {
@@ -79,6 +84,12 @@ function loadConfig() {
     console.warn("[config] ADMIN_TELEGRAM_CHAT_ID is unset; escrow underfunding will only appear in logs");
   }
 
+  const rhiveMintRaw = data.RHIVE_MINT_ADDRESS?.trim();
+  const RHIVE_MINT_ADDRESS = rhiveMintRaw ? publicAddress(rhiveMintRaw, "RHIVE_MINT_ADDRESS") : undefined;
+  if (data.RHIVE_GOLD_USD <= data.RHIVE_SILVER_USD) {
+    throw new Error("RHIVE_GOLD_USD must be greater than RHIVE_SILVER_USD");
+  }
+
   return {
     ...data,
     corsExtraOrigins,
@@ -86,6 +97,10 @@ function loadConfig() {
     REVENUE_WALLET_ADDRESS: publicAddress(data.REVENUE_WALLET_ADDRESS, "REVENUE_WALLET_ADDRESS"),
     USDC_MINT_ADDRESS: MAINNET_USDC_MINT,
     OFFICIAL_X_USERNAME: data.OFFICIAL_X_USERNAME.trim().replace(/^@/, ""),
+    RHIVE_MINT_ADDRESS,
+    RHIVE_SILVER_USD: data.RHIVE_SILVER_USD,
+    RHIVE_GOLD_USD: data.RHIVE_GOLD_USD,
+    rhiveTiersEnabled: Boolean(RHIVE_MINT_ADDRESS),
   };
 }
 
@@ -167,13 +182,17 @@ export function parseParams<T>(schema: z.ZodType<T>, params: unknown): T {
   return result.data;
 }
 
-export function recalculateCampaignDepositFees(campaign: {
-  total_budget_usdc: unknown;
-  boost_fee_usdc?: unknown;
-  bundle_boost_fee_usdc?: unknown;
-}): { escrowUsdc: number; platformFeeUsdc: number; boostFeeUsdc: number; revenueUsdc: number } {
+export function recalculateCampaignDepositFees(
+  campaign: {
+    total_budget_usdc: unknown;
+    boost_fee_usdc?: unknown;
+    bundle_boost_fee_usdc?: unknown;
+  },
+  founderRhiveTier: RhiveTier = "starter",
+): { escrowUsdc: number; platformFeeUsdc: number; boostFeeUsdc: number; revenueUsdc: number } {
   const escrowUsdc = asUsdc(campaign.total_budget_usdc);
-  const platformFeeUsdc = asUsdc(escrowUsdc * PLATFORM_FEE_RATE);
+  const listPlatformFee = asUsdc(escrowUsdc * PLATFORM_FEE_RATE);
+  const platformFeeUsdc = asUsdc(listPlatformFee * (1 - rhiveFounderFeeDiscountRate(founderRhiveTier)));
   const bundle = campaign.bundle_boost_fee_usdc ?? campaign.boost_fee_usdc ?? 0;
   const boostFeeUsdc = asUsdc(bundle);
   return {
