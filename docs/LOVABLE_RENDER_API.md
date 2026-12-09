@@ -94,6 +94,8 @@
 { "ok": true, "campaigns": [ { "campaignId", "projectName", "baseRates", "remainingBudgetUsdc", "endsAt", ... } ] }
 ```
 
+`GET /api/campaigns/:campaignId` — public detail (ended + deep links; not limited to browse). `acceptingSubmissions` when `active` and before `endsAt`. `hidden` → 404.
+
 ### Launch campaign (founder)
 
 `POST /api/campaigns/launch` — `projectBrief`, `deliverableRequirements`, `bountyRates` / `baseRates`, `complianceAcknowledged: true`, optional `requiresXPost`, `disclosureRequired` (default true). Min pool **50 USDC**. Regex + OpenAI compliance on launch (**fail-closed** if AI unavailable).
@@ -129,10 +131,14 @@ Query (optional): `campaignId=<uuid>`
     {
       "campaignId": "uuid",
       "projectName": "string | null",
-      "status": "awaiting_deposit | active | paused | hidden | expired | refund_queued | completed",
+      "status": "awaiting_deposit | pending_admin_review | active | paused | hidden | expired | refund_queued | completed",
       "totalBudgetUsdc": 0,
       "remainingBudgetUsdc": 0,
       "spentBudgetUsdc": 0,
+      "bountyRates": { "lore_alpha": 8, "meme_pack": 5 },
+      "baseRates": { "lore_alpha": 8, "meme_pack": 5 },
+      "rateList": [{ "categoryId": "lore_alpha", "label": "Lore & alpha", "usdcPerApproval": 8 }],
+      "paidToCreatorsUsdc": 0,
       "paidToRaidersUsdc": 0,
       "endsAt": "ISO8601",
       "submissionsTotal": 0,
@@ -216,7 +222,25 @@ Query (optional): `campaignId=<uuid>`
 }
 ```
 
-### Activity feed (last 30 days — payouts, submissions, founder campaigns)
+### Public activity feed (last 30 days)
+
+`GET /api/activity/feed` — no auth. `{ ok, windowDays, items: [{ id, type, title, body, createdAt, campaignId?, amountUsdc? }] }`  
+Types: `bounty_verified`, `campaign_activated`, `payout_paid` (no private user ids).
+
+### Leaderboard
+
+`GET /api/leaderboard?limit=25` — no auth. `{ ok, limit, entries: [{ rank, profileId, displayName, xUsername, totalEarnedUsdc, xBadgeType, raidHiveVerified, badges }] }`.
+
+### Referrals (signed in)
+
+`GET /api/referrals/me` — `{ ok, referralUserId, referredUserCount, founderDepositBonusRate, creatorFirstVestBonusUsdc, howItWorks }`.
+
+### Creator rules acceptance (signed in)
+
+`GET /api/account/creator-rules` — `{ ok, currentVersion, accepted, acceptedAt, version }`  
+`POST /api/account/creator-rules` — body `{ "accepted": true, "version": "<currentVersion>" }`.
+
+### Private notifications (signed in — last 30 days)
 
 `GET /api/notifications`
 

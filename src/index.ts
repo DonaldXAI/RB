@@ -6,6 +6,9 @@ import cron from "node-cron";
 import { allowedOriginsSet, CORS_ALLOWED_HEADERS } from "./corsPolicy.js";
 import { AD_VISIBLE_SLOT_COUNT, config, HttpError, REFERRAL_VEST_BONUS_USDC, supabase } from "./config.js";
 import accountRouter from "./routes/account.js";
+import activityRouter from "./routes/activity.js";
+import leaderboardRouter from "./routes/leaderboard.js";
+import referralsRouter from "./routes/referrals.js";
 import adminRouter from "./routes/admin.js";
 import adsRouter from "./routes/ads.js";
 import clickLinksRouter from "./routes/clickLinks.js";
@@ -66,6 +69,9 @@ app.get("/health", (_req, res) => {
 
 app.use("/api", metaRouter);
 app.use("/api/account", accountRouter);
+app.use("/api/activity", activityRouter);
+app.use("/api/leaderboard", leaderboardRouter);
+app.use("/api/referrals", referralsRouter);
 app.use("/api/campaigns", campaignsRouter);
 app.post("/api/verify", requireUser, bountiesSubmitLimiter, bountySubmitHandler);
 app.post("/verify", requireUser, bountiesSubmitLimiter, bountySubmitHandler);

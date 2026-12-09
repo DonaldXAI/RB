@@ -1,7 +1,18 @@
 import { Router } from "express";
 import { z } from "zod";
 import { asUsdc, config, HttpError, parseParams, supabase, throwDb } from "../config.js";
+import { BOUNTY_CATEGORIES, BOUNTY_CATEGORY_LABELS, type BountyCategory } from "../lib/bountyCategories.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
+
+function mapBountyRates(baseRates: Record<string, unknown> | null | undefined): Partial<Record<BountyCategory, number>> {
+  const raw = baseRates ?? {};
+  return Object.fromEntries(
+    BOUNTY_CATEGORIES.map((cat) => {
+      const rate = Number(raw[cat] ?? 0);
+      return [cat, rate] as const;
+    }).filter(([, rate]) => Number.isFinite(rate) && rate > 0),
+  ) as Partial<Record<BountyCategory, number>>;
+}
 
 const router = Router();
 router.use(requireUser);
@@ -79,7 +90,7 @@ router.get("/performance", async (req, res, next) => {
 
     const campaignsQuery = supabase
     .from("campaigns")
-    .select("id, project_name, status, total_budget_usdc, remaining_budget_usdc, ends_at, created_at")
+    .select("id, project_name, status, total_budget_usdc, remaining_budget_usdc, base_rates, ends_at, created_at")
     .eq("founder_id", user.id);
     if (campaignId) campaignsQuery.eq("id", campaignId);
 
@@ -105,6 +116,12 @@ router.get("/performance", async (req, res, next) => {
     const rejected = subs.filter((s) => s.status === "rejected");
     const spent = asUsdc(Number(camp.total_budget_usdc) - Number(camp.remaining_budget_usdc));
     const earnedOut = verified.reduce((sum, row) => sum + asUsdc(row.earned_usdc), 0);
+    const bountyRates = mapBountyRates(camp.base_rates as Record<string, unknown> | null);
+    const rateList = Object.entries(bountyRates).map(([id, usdc]) => ({
+      categoryId: id,
+      label: BOUNTY_CATEGORY_LABELS[id as BountyCategory],
+      usdcPerApproval: asUsdc(usdc),
+    }));
       return {
         campaignId: camp.id,
         projectName: camp.project_name ?? null,
@@ -112,6 +129,11 @@ router.get("/performance", async (req, res, next) => {
         totalBudgetUsdc: asUsdc(camp.total_budget_usdc),
         remainingBudgetUsdc: asUsdc(camp.remaining_budget_usdc),
         spentBudgetUsdc: spent,
+        bountyRates,
+        /** @deprecated Use bountyRates — same object for Lovable compatibility */
+        baseRates: bountyRates,
+        rateList,
+        paidToCreatorsUsdc: earnedOut,
         paidToRaidersUsdc: earnedOut,
         endsAt: camp.ends_at,
         submissionsTotal: subs.length,

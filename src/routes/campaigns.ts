@@ -53,6 +53,7 @@ router.get("/browse", async (req, res, next) => {
   }
 });
 
+
 router.use(requireUser);
 
 const CampaignId = z.string().uuid();
@@ -452,6 +453,33 @@ router.delete("/drafts/:draftId", async (req, res, next) => {
     if (removed.error) throwDb(removed.error, "delete campaign draft");
     if (!removed.data) throw new HttpError(404, "Draft not found");
     res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Public bounty detail by id (ended pools, deep links — not limited to browse list). */
+router.get("/:campaignId", async (req, res, next) => {
+  try {
+    const campaignId = parseParams(CampaignId, req.params.campaignId);
+    const row = await supabase
+      .from("campaigns")
+      .select(PUBLIC_CAMPAIGN_COLUMNS)
+      .eq("id", campaignId)
+      .maybeSingle();
+    if (row.error) throwDb(row.error, "load campaign");
+    if (!row.data) throw new HttpError(404, "Bounty not found");
+    const status = String(row.data.status ?? "");
+    if (status === "hidden") throw new HttpError(404, "Bounty not found");
+
+    const campaign = mapPublicCampaign(row.data as Record<string, unknown>);
+    const acceptingSubmissions =
+      status === "active" && Date.parse(String(row.data.ends_at)) > Date.now();
+    res.json({
+      ok: true,
+      campaign,
+      acceptingSubmissions,
+    });
   } catch (error) {
     next(error);
   }
