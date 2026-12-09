@@ -222,19 +222,23 @@ Query (optional): `campaignId=<uuid>`
 
 ```json
 {
-  "items": [
+  "ok": true,
+  "notifications": [
     {
       "id": "string",
-      "type": "string",
+      "type": "payout_queued | payout_paid | payout_rejected | bounty_verified | bounty_rejected | campaign_awaiting_deposit | campaign_pending_admin_review",
       "title": "string",
       "body": "string",
       "read": false,
       "createdAt": "ISO8601",
       "href": "string (optional)"
     }
-  ]
+  ],
+  "unreadCount": 0
 }
 ```
+
+`GET|POST /api/notifications/preferences` — `bountyUpdates` (replaces `raidUpdates`), `payoutUpdates`, `campaignUpdates`, `email`, `push`, `marketing`.
 
 ### Public project page (no auth)
 
