@@ -16,11 +16,14 @@ function limiter(options: Partial<Options>) {
   });
 }
 
-export const raidsSubmitLimiter = limiter({
-  windowMs: 60 * 1000,
-  limit: 8,
+export const bountiesSubmitLimiter = limiter({
+  windowMs: 5 * 60 * 1000,
+  limit: 4,
   keyGenerator: clientKey,
 });
+
+/** @deprecated Use bountiesSubmitLimiter */
+export const raidsSubmitLimiter = bountiesSubmitLimiter;
 
 export const payoutsRequestLimiter = limiter({
   windowMs: 60 * 1000,

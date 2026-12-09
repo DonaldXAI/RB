@@ -9,6 +9,7 @@ import {
   createBuybackReceipt,
   sumRaidhiveRevenueUsdc,
 } from "../services/rhiveBuybackBroadcast.js";
+import { bountyDraftFromStoredCampaign, validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 
 const router = Router();
 // Admin auth is SIWS (x-admin-* headers) only. Bearer tokens are ignored and must not grant access.
@@ -111,7 +112,9 @@ router.get("/campaigns", async (req, res, next) => {
     );
     let request = supabase
       .from("campaigns")
-      .select("id, founder_id, status, project_name, total_budget_usdc, remaining_budget_usdc, ends_at, created_at")
+      .select(
+        "id, founder_id, status, project_name, project_brief, deliverable_requirements, requires_x_post, disclosure_required, base_rates, total_budget_usdc, remaining_budget_usdc, ends_at, admin_compliance_reviewed_at, admin_compliance_rejection_reason, created_at",
+      )
       .order("created_at", { ascending: false })
       .limit(query.limit ?? 50);
     if (query.status) request = request.eq("status", query.status);
@@ -288,6 +291,78 @@ router.post("/users/moderate", async (req, res, next) => {
     await logAdminActionOrThrow(req, "users.moderate", "profile", body.userId, { action: body.action });
 
     res.json({ ok: true, profile: moderated.data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/campaigns/compliance-review", async (req, res, next) => {
+  try {
+    const body = parseBody(
+      z.object({
+        campaignId: z.string().uuid(),
+        decision: z.enum(["approve", "reject"]),
+        reason: z.string().trim().max(500).optional(),
+      }),
+      req.body,
+    );
+    if (body.decision === "reject" && !body.reason?.trim()) {
+      throw new HttpError(400, "Rejection reason is required");
+    }
+
+    const loaded = await supabase
+      .from("campaigns")
+      .select(
+        "id, status, project_name, project_brief, brief, deliverable_requirements, base_rates, requires_x_post, disclosure_required, total_budget_usdc",
+      )
+      .eq("id", body.campaignId)
+      .maybeSingle();
+    if (loaded.error) throwDb(loaded.error, "load campaign for compliance review");
+    if (!loaded.data) throw new HttpError(404, "Campaign not found");
+    if (loaded.data.status !== "pending_admin_review") {
+      throw new HttpError(409, "Campaign is not awaiting admin compliance review");
+    }
+
+    if (body.decision === "approve") {
+      await validateBountyCampaign(bountyDraftFromStoredCampaign(loaded.data as Record<string, unknown> & { project_name: string }));
+      const { data, error } = await supabase
+        .from("campaigns")
+        .update({
+          status: "awaiting_deposit",
+          admin_compliance_reviewed_at: new Date().toISOString(),
+          admin_compliance_rejection_reason: null,
+        })
+        .eq("id", body.campaignId)
+        .eq("status", "pending_admin_review")
+        .select("id, status, admin_compliance_reviewed_at")
+        .maybeSingle();
+      if (error) throwDb(error, "approve campaign compliance");
+      if (!data) throw new HttpError(409, "Campaign could not be approved");
+
+      await logAdminActionOrThrow(req, "campaigns.compliance_approve", "campaign", body.campaignId, {
+        totalBudgetUsdc: loaded.data.total_budget_usdc,
+      });
+      res.json({ ok: true, campaign: data });
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from("campaigns")
+      .update({
+        status: "hidden",
+        admin_compliance_rejection_reason: body.reason!.trim(),
+      })
+      .eq("id", body.campaignId)
+      .eq("status", "pending_admin_review")
+      .select("id, status, admin_compliance_rejection_reason")
+      .maybeSingle();
+    if (error) throwDb(error, "reject campaign compliance");
+    if (!data) throw new HttpError(409, "Campaign could not be rejected");
+
+    await logAdminActionOrThrow(req, "campaigns.compliance_reject", "campaign", body.campaignId, {
+      reason: body.reason,
+    });
+    res.json({ ok: true, campaign: data });
   } catch (error) {
     next(error);
   }

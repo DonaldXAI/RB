@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { asUsdc, HttpError, parseParams, supabase, throwDb } from "../config.js";
+import { asUsdc, config, HttpError, parseParams, supabase, throwDb } from "../config.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 
 const router = Router();
@@ -24,23 +24,29 @@ router.get("/flags", async (req, res, next) => {
     if (profile.error) throwDb(profile.error, "load founder profile");
     if (!profile.data) throw new HttpError(404, "Profile not found");
 
-    const awaiting = await supabase
-      .from("campaigns")
-      .select("id", { count: "exact", head: true })
-      .eq("founder_id", user.id)
-      .eq("status", "awaiting_deposit");
+    const [awaiting, pendingReview] = await Promise.all([
+      supabase
+        .from("campaigns")
+        .select("id", { count: "exact", head: true })
+        .eq("founder_id", user.id)
+        .eq("status", "awaiting_deposit"),
+      supabase
+        .from("campaigns")
+        .select("id", { count: "exact", head: true })
+        .eq("founder_id", user.id)
+        .eq("status", "pending_admin_review"),
+    ]);
     if (awaiting.error) throwDb(awaiting.error, "count awaiting deposits");
+    if (pendingReview.error) throwDb(pendingReview.error, "count pending admin review");
 
     const xUsernameSet = Boolean(profile.data.x_username?.trim());
     const xFollowed = profile.data.x_followed === true;
     const tgJoined = profile.data.tg_joined === true;
     const wallet = walletLinked(profile.data.wallet_address as string | null);
-    const payoutGatesComplete = xFollowed && tgJoined && wallet;
+    const payoutGatesComplete = wallet;
 
     const pending: string[] = [];
     if (!xUsernameSet) pending.push("set_x_username");
-    if (!xFollowed) pending.push("verify_x_follow");
-    if (!tgJoined) pending.push("verify_telegram");
     if (!wallet) pending.push("link_wallet");
 
     res.json({
@@ -56,6 +62,8 @@ router.get("/flags", async (req, res, next) => {
       },
       pending,
       campaignsAwaitingDeposit: awaiting.count ?? 0,
+      campaignsPendingAdminReview: pendingReview.count ?? 0,
+      campaignAdminReviewMinUsdc: config.campaignAdminReviewMinUsdc,
     });
   } catch (error) {
     next(error);

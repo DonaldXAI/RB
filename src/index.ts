@@ -16,13 +16,13 @@ import projectsRouter from "./routes/projects.js";
 import reputationRouter from "./routes/reputation.js";
 import notificationsRouter from "./routes/notifications.js";
 import payoutsRouter from "./routes/payouts.js";
-import { raidVerifyHandler } from "./routes/raids.js";
+import bountiesRouter, { bountySubmitHandler } from "./routes/bounties.js";
 import raidsRouter from "./routes/raids.js";
 import metaRouter from "./routes/meta.js";
 import socialRouter from "./routes/social.js";
 import rhiveRouter from "./routes/rhive.js";
 import { requireUser } from "./middleware/auth.js";
-import { adminLimiter, raidsSubmitLimiter } from "./middleware/rateLimits.js";
+import { adminLimiter, bountiesSubmitLimiter } from "./middleware/rateLimits.js";
 import { readEscrowUsdcBalance, readOwedObligationsUsdc } from "./services/escrow.js";
 import { broadcastPendingBuybackReceipts } from "./services/rhiveBuybackBroadcast.js";
 
@@ -67,8 +67,9 @@ app.get("/health", (_req, res) => {
 app.use("/api", metaRouter);
 app.use("/api/account", accountRouter);
 app.use("/api/campaigns", campaignsRouter);
-app.post("/api/verify", requireUser, raidsSubmitLimiter, raidVerifyHandler);
-app.post("/verify", requireUser, raidsSubmitLimiter, raidVerifyHandler);
+app.post("/api/verify", requireUser, bountiesSubmitLimiter, bountySubmitHandler);
+app.post("/verify", requireUser, bountiesSubmitLimiter, bountySubmitHandler);
+app.use("/api/bounties", bountiesRouter);
 app.use("/api/raids", raidsRouter);
 app.use("/api/eligibility", eligibilityRouter);
 app.use("/api/founders", foundersRouter);

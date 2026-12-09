@@ -1,0 +1,197 @@
+import { HttpError } from "../config.js";
+import { openai } from "../config.js";
+import type { BountyCategory } from "../lib/bountyCategories.js";
+import { BOUNTY_CATEGORIES } from "../lib/bountyCategories.js";
+
+export type BountyCampaignDraft = {
+  projectName: string;
+  projectBrief: string;
+  deliverableRequirements: string;
+  bountyRates: Partial<Record<BountyCategory, number>>;
+  requiresXPost?: boolean;
+  disclosureRequired?: boolean;
+  complianceAcknowledged: boolean;
+  /** Legacy fields rejected if present with engagement patterns */
+  targetTweetId?: string | null;
+  targetUsername?: string | null;
+  tickerOrHashtag?: string;
+};
+
+const PROHIBITED_PATTERNS: { pattern: RegExp; message: string }[] = [
+  {
+    pattern: /\b(like|likes|heart)\s*(for|4)\s*(pay|money|usdc|\$)/i,
+    message: "Bounties cannot pay for likes or favorites.",
+  },
+  {
+    pattern: /\b(repost|retweet|rt)\s*(for|4)\s*(pay|money|usdc|\$)/i,
+    message: "Bounties cannot pay for reposts or retweets.",
+  },
+  {
+    pattern: /\b(follow|followers?)\s*(for|4)\s*(pay|money|usdc|\$)/i,
+    message: "Bounties cannot pay for follows or follower counts.",
+  },
+  {
+    pattern: /\b(bookmark|poll\s*vote|quote\s*spam|reply\s*spam|pile[- ]?on)\b/i,
+    message: "Bounties cannot request coordinated engagement or spam actions.",
+  },
+  {
+    pattern: /https?:\/\/(x\.com|twitter\.com)\/\w+\/status\/\d+/i,
+    message: "Remove target tweet URLs. Bounties must reward original work, not actions on a specific post.",
+  },
+  {
+    pattern: /\b(copy[- ]?paste|templated?\s+repl(y|ies)|scripted\s+repl)/i,
+    message: "Copy-paste or scripted replies are not allowed.",
+  },
+  {
+    pattern: /\b(mass\s+tag|mention\s+spam|raid\s+this\s+tweet|boost\s+this\s+tweet)\b/i,
+    message: "Mass-tagging or tweet-boost language is prohibited.",
+  },
+  {
+    pattern: /\b(pinned\s+(post|tweet)|reply\s+(to|on|under)\s+(our|the)\s+(pinned|post|tweet))\b/i,
+    message: "Bounties cannot require replies or engagement on a pinned or specific post.",
+  },
+  {
+    pattern: /\b(comment\s+on\s+(our|the)\s+(post|tweet|thread)|engage\s+with\s+our\s+(post|tweet|thread))\b/i,
+    message: "Bounties cannot pay for comments or engagement on the project's existing posts.",
+  },
+  {
+    pattern: /\b(make\s+sure\s+(everyone|people|users)\s+(reply|repost|retweet|like|follow))\b/i,
+    message: "Coordinated engagement instructions are not allowed in briefs.",
+  },
+  {
+    pattern: /\b(also\s+)?(go\s+)?(reply|repost|retweet|like)\s+(to\s+)?(our|this|the)\s+(tweet|post|thread)\b/i,
+    message: "Side quests that boost a specific post are not allowed.",
+  },
+  {
+    pattern: /\b(wallet\s*drain|seed\s*phrase|private\s*key|guaranteed\s+\d+x)\b/i,
+    message: "Phishing or unverified gain claims are prohibited.",
+  },
+  {
+    pattern: /#\w+.*#\w+.*#\w+.*#\w+.*#\w+/i,
+    message: "Hashtag stuffing / trending manipulation is not allowed.",
+  },
+];
+
+const AI_POLICY_SYSTEM = [
+  "You are RaidHive campaign compliance. The product only allows USDC bounties for ORIGINAL creator deliverables.",
+  "Reject campaigns that pay for X/Twitter engagement (likes, follows, reposts, replies on someone else's tweet, bookmark, poll votes).",
+  "Reject coordinated pile-ons, copy-paste comment armies, or mass tagging.",
+  "Approve only educational, creative, research, translation, community guides, or in-app product feedback bounties.",
+  'Return JSON: {"approved": boolean, "reasons": string[]}.',
+].join(" ");
+
+function scanText(field: string, text: string, errors: string[]): void {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  for (const rule of PROHIBITED_PATTERNS) {
+    if (rule.pattern.test(trimmed)) {
+      errors.push(`${field}: ${rule.message}`);
+    }
+  }
+}
+
+export function assertBountyRates(bountyRates: Partial<Record<BountyCategory, number>>): void {
+  const hasPositive = BOUNTY_CATEGORIES.some((cat) => {
+    const rate = Number(bountyRates[cat] ?? 0);
+    return Number.isFinite(rate) && rate > 0;
+  });
+  if (!hasPositive) {
+    throw new HttpError(400, "Set at least one positive payout for a bounty category.");
+  }
+}
+
+export function bountyDraftFromStoredCampaign(row: {
+  project_name: string;
+  project_brief?: string | null;
+  brief?: string | null;
+  deliverable_requirements?: string | null;
+  base_rates?: Partial<Record<BountyCategory, number>> | Record<string, number> | null;
+  requires_x_post?: boolean | null;
+  disclosure_required?: boolean | null;
+}): BountyCampaignDraft {
+  const rates = (row.base_rates ?? {}) as Partial<Record<BountyCategory, number>>;
+  return {
+    projectName: row.project_name,
+    projectBrief: (row.project_brief ?? row.brief ?? "").trim(),
+    deliverableRequirements: (row.deliverable_requirements ?? row.brief ?? "").trim(),
+    bountyRates: rates,
+    requiresXPost: row.requires_x_post === true,
+    disclosureRequired: row.disclosure_required !== false,
+    complianceAcknowledged: true,
+  };
+}
+
+export async function validateBountyCampaign(draft: BountyCampaignDraft): Promise<void> {
+  const errors: string[] = [];
+
+  if (!draft.complianceAcknowledged) {
+    errors.push("You must confirm compliance_acknowledged: original-work bounties only (no paid X engagement).");
+  }
+
+  if (!draft.projectBrief.trim()) errors.push("projectBrief is required.");
+  if (!draft.deliverableRequirements.trim()) errors.push("deliverableRequirements (rubric) is required.");
+
+  scanText("projectName", draft.projectName, errors);
+  scanText("projectBrief", draft.projectBrief, errors);
+  scanText("deliverableRequirements", draft.deliverableRequirements, errors);
+  if (draft.tickerOrHashtag) scanText("tickerOrHashtag", draft.tickerOrHashtag, errors);
+
+  if (draft.targetTweetId?.trim() || draft.targetUsername?.trim()) {
+    errors.push("targetTweetId and targetUsername are deprecated. Remove engagement-target fields.");
+  }
+
+  try {
+    assertBountyRates(draft.bountyRates);
+  } catch (error) {
+    if (error instanceof HttpError) errors.push(error.message);
+  }
+
+  if (draft.requiresXPost && !draft.disclosureRequired) {
+    errors.push("When requiresXPost is true, disclosureRequired must be true so creators disclose sponsorship.");
+  }
+
+  if (errors.length) {
+    throw new HttpError(400, errors.join(" "));
+  }
+
+  const aiInput = JSON.stringify({
+    projectName: draft.projectName.slice(0, 200),
+    projectBrief: draft.projectBrief.slice(0, 3000),
+    deliverableRequirements: draft.deliverableRequirements.slice(0, 3000),
+    requiresXPost: draft.requiresXPost ?? false,
+    categories: Object.keys(draft.bountyRates).filter((k) => Number(draft.bountyRates[k as BountyCategory]) > 0),
+  });
+
+  let completion;
+  try {
+    completion = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      temperature: 0,
+      max_tokens: 250,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: AI_POLICY_SYSTEM },
+        { role: "user", content: aiInput },
+      ],
+    });
+  } catch (error) {
+    console.error("[compliance] AI policy check failed", error);
+    throw new HttpError(503, "Campaign compliance review is temporarily unavailable. Try again in a few minutes.");
+  }
+
+  const raw = completion.choices[0]?.message?.content ?? "";
+  let parsed: { approved?: boolean; reasons?: string[] };
+  try {
+    parsed = JSON.parse(raw || "{}") as { approved?: boolean; reasons?: string[] };
+  } catch {
+    console.error("[compliance] AI returned invalid JSON", raw.slice(0, 200));
+    throw new HttpError(503, "Campaign compliance review failed. Try again.");
+  }
+  if (parsed.approved !== true) {
+    const reasons =
+      Array.isArray(parsed.reasons) && parsed.reasons.length > 0
+        ? parsed.reasons.join(" ")
+        : "Campaign failed AI compliance review.";
+    throw new HttpError(400, reasons);
+  }
+}

@@ -1,0 +1,97 @@
+# Supabase SQL run order
+
+Run each script in the **SQL Editor** (one paste per file). Paths are under `raidhive-backend/`.
+
+---
+
+## A) Empty platform (no real users) — wipe then align schema
+
+1. `sql/greenfield_reset.sql` — delete all rows + test auth users + drop raid columns  
+2. `sql/lovable_api_tables.sql` — if `campaign_drafts` / `project_name` missing  
+3. `sql/profiles_eligibility_badge.sql`  
+4. `sql/fix_profiles_trigger_service_role.sql`  
+5. `sql/profiles_rhive_tier.sql`  
+6. `sql/ad_banner_three_visible.sql`  
+7. `sql/campaign_telegram_broadcasts.sql`  
+8. `sql/rhive_buyback_receipts.sql`  
+9. `sql/bounty_compliance_overhaul.sql` — bounty model + submission types + payout RPCs (no social gates)  
+10. `sql/campaign_admin_compliance_review.sql` — `pending_admin_review` + admin columns  
+11. `sql/security_rls_hardening.sql` — recommended  
+
+**Skip:** `expire_legacy_engagement_campaigns.sql`  
+**Optional:** `sql/remove_payout_social_gates.sql` only if step 9 is an **old** copy that still had Telegram payout gates.
+
+---
+
+## B) Brand-new Supabase project (no tables yet)
+
+1. `schema.sql` — full base schema (root of repo, not in `sql/`)  
+2. Steps 2–11 from **section A** (skip `greenfield_reset.sql`).
+
+---
+
+## C) Existing project (tables already exist, keeping data)
+
+Run **once**, in order (skip any you know you already applied):
+
+| Step | File |
+|------|------|
+| 1 | `sql/profiles_eligibility_badge.sql` |
+| 2 | `sql/fix_profiles_trigger_service_role.sql` |
+| 3 | `sql/profiles_rhive_tier.sql` |
+| 4 | `sql/lovable_api_tables.sql` |
+| 5 | `sql/ad_banner_three_visible.sql` |
+| 6 | `sql/campaign_telegram_broadcasts.sql` |
+| 7 | `sql/rhive_buyback_receipts.sql` |
+| 8 | **`sql/bounty_compliance_overhaul.sql`** |
+| 9 | **`sql/campaign_admin_compliance_review.sql`** |
+| 10 | `sql/remove_payout_social_gates.sql` — only if payouts still error on Telegram/X follow |
+| 11 | `sql/expire_legacy_engagement_campaigns.sql` — only if old raid campaigns exist |
+| 12 | `sql/security_rls_hardening.sql` |
+
+---
+
+## RLS only (Row Level Security)
+
+Run **after** `profiles_rhive_tier.sql` (or re-run `profiles_rhive_tier.sql` after step 1 if RHIVE columns already exist):
+
+| Step | File |
+|------|------|
+| 1 | **`sql/security_rls_hardening.sql`** — enable RLS, revoke client grants, profile policies, lock money RPCs |
+| 2 | **`sql/security_rls_explicit_deny.sql`** — explicit deny policies (silences Supabase “RLS enabled, no policy”) |
+| 3 | `sql/security_revoke_profile_trigger_execute.sql` — clears advisor warnings on `profiles_block_sensitive_client_update` |
+| 4 | `sql/security_advisor_fixes.sql` — optional; legacy RPC lockdown |
+
+Render **`SUPABASE_SERVICE_ROLE_KEY`** bypasses RLS; Lovable must use **`VITE_API_URL`**, not direct Supabase writes to money tables.
+
+---
+
+## Optional / situational
+
+| File | When |
+|------|------|
+| `sql/notification_preferences.sql` | If Lovable notifications table missing |
+| `sql/campaign_templates.sql` or `campaign_templates_worker_only.sql` | Campaign templates feature |
+| `sql/admin_nonces_message.sql` | Admin SIWS nonce column tweak |
+| `sql/security_advisor_fixes.sql` | Supabase advisor suggested |
+| `sql/security_rls_explicit_deny.sql` | Extra RLS deny policies |
+
+---
+
+## Quick verify (after migrations)
+
+```sql
+-- Bounty action types only
+select distinct action_type from public.submissions;
+
+-- Admin review status allowed
+select conname, pg_get_constraintdef(oid)
+from pg_constraint
+where conrelid = 'public.campaigns'::regclass and conname = 'campaigns_status_check';
+
+-- Payout functions exist
+select proname from pg_proc
+where proname in ('atomic_request_payout', 'queue_raider_payout');
+```
+
+Expected: five bounty `action_type` values (or empty table); status check includes `pending_admin_review`.

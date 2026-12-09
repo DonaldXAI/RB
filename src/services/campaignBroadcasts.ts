@@ -66,18 +66,18 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
   const name = campaignTitle(camp);
 
   const text = [
-    "<b>New Raid Campaign Funded</b>",
+    "<b>New USDC Bounty Live</b>",
     "",
-    `<b>${escapeHtml(name)}</b> is live with <b>$${usd(budget)} USDC</b> in the pool.`,
+    `<b>${escapeHtml(name)}</b> is live with <b>$${usd(budget)} USDC</b> for original creator work.`,
     "",
     `<b>$RHIVE Silver</b> holders: ${RHIVE_SILVER_EARLY_MINUTES} min after Gold VIP window.`,
     `<b>$RHIVE Gold</b> holders: ${RHIVE_GOLD_VIP_MINUTES} min VIP head start (enable perks in app).`,
     "",
-    "Get in early — raids pay real USDC.",
+    "Creators: submit original deliverables only (no paid likes, follows, or reposts).",
   ].join("\n");
 
   await sendTelegramChannelMessage(text, {
-    buttons: [[{ text: "Join Raid →", url: raidCampaignUrl(campaignId) }]],
+    buttons: [[{ text: "View Bounty →", url: raidCampaignUrl(campaignId) }]],
   });
 }
 
@@ -109,15 +109,15 @@ export async function maybeBroadcastCampaignLowBudget(campaignId: string): Promi
   const usedPct = 100 - remainingPct;
 
   const text = [
-    "<b>Pool Almost Gone</b>",
+    "<b>80% of Bounty Slots Claimed</b>",
     "",
-    `<b>${escapeHtml(name)}</b> is <b>${usedPct.toFixed(0)}% full</b> — only <b>$${usd(remaining)} USDC</b> left in the raid pool.`,
+    `<b>${escapeHtml(name)}</b> is <b>${usedPct.toFixed(0)}% funded</b> — only <b>$${usd(remaining)} USDC</b> left.`,
     "",
-    "Last chance to grab slots before this campaign closes.",
+    "Last chance to submit original work before this bounty closes.",
   ].join("\n");
 
   await sendTelegramChannelMessage(text, {
-    buttons: [[{ text: "Grab Last Slots →", url: raidCampaignUrl(campaignId) }]],
+    buttons: [[{ text: "Submit Work →", url: raidCampaignUrl(campaignId) }]],
   });
 }
 
@@ -184,7 +184,7 @@ export async function maybeBroadcastCampaignCompleted(campaignId: string): Promi
   const stats = await completionEarnings(campaignId);
 
   const lines = [
-    "<b>Raid Completed — USDC Paid Out</b>",
+    "<b>Bounty Completed &amp; Paid Out</b>",
     "",
     `<b>${escapeHtml(name)}</b> has finished.`,
     "",
@@ -198,7 +198,7 @@ export async function maybeBroadcastCampaignCompleted(campaignId: string): Promi
     );
   }
 
-  lines.push("", "Social proof: real USDC raids on RaidHive.");
+    lines.push("", "Social proof: real USDC creator bounties on RaidHive.");
 
   await sendTelegramChannelMessage(lines.join("\n"), {
     buttons: [[{ text: "Launch a Campaign →", url: launchCampaignUrl() }]],

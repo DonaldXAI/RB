@@ -8,14 +8,15 @@ import {
   HttpError,
   parseBody,
   parseParams,
-  PLATFORM_FEE_RATE,
-  RAID_ACTIONS,
+  BOUNTY_CATEGORIES_EXPORT as BOUNTY_CATEGORIES,
   recalculateCampaignDepositFees,
   REFERRAL_DEPOSIT_RATE,
   supabase,
   throwDb,
 } from "../config.js";
+import type { BountyCategory } from "../lib/bountyCategories.js";
 import { mapPublicCampaign, PUBLIC_CAMPAIGN_COLUMNS } from "../lib/campaignPublic.js";
+import { validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { campaignsLaunchLimiter } from "../middleware/rateLimits.js";
 import type { RhiveTier } from "../lib/rhiveTier.js";
@@ -122,15 +123,20 @@ const launchInput = z
     ends_at: z.string().datetime().optional(),
     minFollowers: z.coerce.number().int().min(0).max(1_000_000).optional(),
     min_followers: z.coerce.number().int().min(0).max(1_000_000).optional(),
+    bountyRates: z.record(z.coerce.number().nonnegative()).optional(),
     baseRates: z.record(z.coerce.number().nonnegative()).optional(),
     base_rates: z.record(z.coerce.number().nonnegative()).optional(),
+    projectBrief: z.string().max(8000).optional(),
+    project_brief: z.string().max(8000).optional(),
+    deliverableRequirements: z.string().max(8000).optional(),
+    deliverable_requirements: z.string().max(8000).optional(),
+    requiresXPost: z.boolean().optional(),
+    requires_x_post: z.boolean().optional(),
+    disclosureRequired: z.boolean().optional(),
+    disclosure_required: z.boolean().optional(),
+    complianceAcknowledged: z.boolean().optional(),
+    compliance_acknowledged: z.boolean().optional(),
     brief: z.string().max(5000).optional(),
-    tickerOrHashtag: z.string().max(120).optional(),
-    ticker_or_hashtag: z.string().max(120).optional(),
-    targetUsername: z.string().max(64).optional(),
-    target_username: z.string().max(64).optional(),
-    targetTweetId: z.string().max(64).optional(),
-    target_tweet_id: z.string().max(64).optional(),
     boostFeeUsdc: z.coerce.number().nonnegative().max(100_000).optional(),
     boost_fee_usdc: z.coerce.number().nonnegative().max(100_000).optional(),
     draftId: z.string().uuid().optional(),
@@ -143,12 +149,15 @@ function parseLaunchBody(body: unknown) {
   const projectName = (raw.projectName ?? raw.project_name ?? "").trim();
   if (!projectName) throw new HttpError(400, "Invalid request");
   const totalBudgetUsdc = raw.totalBudgetUsdc ?? raw.total_budget_usdc;
-  if (totalBudgetUsdc === undefined || totalBudgetUsdc < 10) {
-    throw new HttpError(400, "Campaign budget must be at least 10 USDC");
+  if (totalBudgetUsdc === undefined || totalBudgetUsdc < 50) {
+    throw new HttpError(400, "Bounty pool must be at least 50 USDC");
   }
-  const baseRates = { ...(raw.baseRates ?? raw.base_rates ?? {}) };
-  const hasRate = RAID_ACTIONS.some((action) => Number(baseRates[action]) > 0);
-  if (!hasRate) throw new HttpError(400, "Set at least one positive action payout rate");
+  const baseRates = { ...(raw.bountyRates ?? raw.baseRates ?? raw.base_rates ?? {}) };
+  const projectBrief = (raw.projectBrief ?? raw.project_brief ?? raw.brief ?? "").trim();
+  const deliverableRequirements = (raw.deliverableRequirements ?? raw.deliverable_requirements ?? "").trim();
+  const complianceAcknowledged = raw.complianceAcknowledged === true || raw.compliance_acknowledged === true;
+  const requiresXPost = raw.requiresXPost === true || raw.requires_x_post === true;
+  const disclosureRequired = raw.disclosureRequired !== false && raw.disclosure_required !== false;
 
   let endsAt = raw.endsAt ?? raw.ends_at;
   if (!endsAt) {
@@ -157,7 +166,6 @@ function parseLaunchBody(body: unknown) {
   }
 
   const boostFeeUsdc = asUsdc(raw.boostFeeUsdc ?? raw.boost_fee_usdc ?? 0);
-  const platformFeeUsdc = asUsdc(totalBudgetUsdc * PLATFORM_FEE_RATE);
 
   const handleRaw = (raw.projectHandle ?? raw.project_handle ?? "").trim();
   const projectHandle = handleRaw
@@ -168,20 +176,25 @@ function parseLaunchBody(body: unknown) {
         .replace(/^-+|-+$/g, "")
         .slice(0, 64);
 
+  const bountyRates = Object.fromEntries(
+    BOUNTY_CATEGORIES.map((cat) => [cat, Number(baseRates[cat] ?? 0)]).filter(([, rate]) => Number(rate) > 0),
+  ) as Partial<Record<BountyCategory, number>>;
+
   return {
     projectName,
     projectHandle,
     totalBudgetUsdc: asUsdc(totalBudgetUsdc),
-    platformFeeUsdc,
     boostFeeUsdc,
     bundleBoostFeeUsdc: boostFeeUsdc,
     endsAt,
     minFollowers: raw.minFollowers ?? raw.min_followers ?? 0,
-    baseRates,
-    brief: (raw.brief ?? "").slice(0, 5000),
-    tickerOrHashtag: (raw.tickerOrHashtag ?? raw.ticker_or_hashtag ?? "").slice(0, 120),
-    targetUsername: raw.targetUsername ?? raw.target_username ?? null,
-    targetTweetId: raw.targetTweetId ?? raw.target_tweet_id ?? null,
+    baseRates: bountyRates,
+    projectBrief: projectBrief.slice(0, 8000),
+    deliverableRequirements: deliverableRequirements.slice(0, 8000),
+    requiresXPost,
+    disclosureRequired,
+    complianceAcknowledged,
+    brief: projectBrief.slice(0, 5000),
     draftId: raw.draftId ?? raw.draft_id ?? null,
   };
 }
@@ -190,6 +203,15 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
   try {
     const user = currentUser(req);
     const body = parseLaunchBody(req.body);
+    await validateBountyCampaign({
+      projectName: body.projectName,
+      projectBrief: body.projectBrief,
+      deliverableRequirements: body.deliverableRequirements,
+      bountyRates: body.baseRates,
+      requiresXPost: body.requiresXPost,
+      disclosureRequired: body.disclosureRequired,
+      complianceAcknowledged: body.complianceAcknowledged,
+    });
     const founderCtx = await getRhivePerksContext(user.id);
     const founderTier: RhiveTier = founderCtx.activeTier ?? "starter";
     const launchFees = recalculateCampaignDepositFees(
@@ -200,11 +222,14 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
       },
       founderTier,
     );
+    const needsAdminReview = body.totalBudgetUsdc >= config.campaignAdminReviewMinUsdc;
+    const launchStatus = needsAdminReview ? "pending_admin_review" : "awaiting_deposit";
+
     const inserted = await supabase
       .from("campaigns")
       .insert({
         founder_id: user.id,
-        status: "awaiting_deposit",
+        status: launchStatus,
         project_name: body.projectName,
         project_handle: body.projectHandle,
         total_budget_usdc: body.totalBudgetUsdc,
@@ -216,9 +241,12 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
         min_followers: body.minFollowers,
         base_rates: body.baseRates,
         brief: body.brief,
-        ticker_or_hashtag: body.tickerOrHashtag,
-        target_username: body.targetUsername,
-        target_tweet_id: body.targetTweetId,
+        project_brief: body.projectBrief,
+        deliverable_requirements: body.deliverableRequirements,
+        requires_x_post: body.requiresXPost,
+        disclosure_required: body.disclosureRequired,
+        compliance_acknowledged_at: body.complianceAcknowledged ? new Date().toISOString() : null,
+        ticker_or_hashtag: "",
       })
       .select(PUBLIC_CAMPAIGN_COLUMNS)
       .single();
@@ -240,13 +268,17 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
       ok: true,
       campaign: mapPublicCampaign(inserted.data as Record<string, unknown>),
       founderRhiveTier: founderTier,
-      status: "awaiting_deposit",
-      deposit: {
-        escrowUsdc: fees.escrowUsdc,
-        revenueUsdc: fees.revenueUsdc,
-        platformFeeUsdc: fees.platformFeeUsdc,
-        boostFeeUsdc: fees.boostFeeUsdc,
-      },
+      status: launchStatus,
+      pendingAdminReview: needsAdminReview,
+      adminReviewMinUsdc: config.campaignAdminReviewMinUsdc,
+      deposit: needsAdminReview
+        ? null
+        : {
+            escrowUsdc: fees.escrowUsdc,
+            revenueUsdc: fees.revenueUsdc,
+            platformFeeUsdc: fees.platformFeeUsdc,
+            boostFeeUsdc: fees.boostFeeUsdc,
+          },
     });
   } catch (error) {
     next(error);
@@ -543,6 +575,12 @@ router.post("/verify-deposit", async (req, res, next) => {
     const user = currentUser(req);
     const body = parseVerifyDepositBody(req.body);
     const campaign = await ownedCampaign(user.id, body.campaignId);
+    if (campaign.status === "pending_admin_review") {
+      throw new HttpError(
+        409,
+        "This bounty pool is waiting for RaidHive admin compliance review. You can deposit after it is approved.",
+      );
+    }
     if (campaign.status !== "awaiting_deposit") {
       throw new HttpError(409, "Campaign is not awaiting a deposit");
     }

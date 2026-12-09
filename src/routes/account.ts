@@ -21,8 +21,6 @@ function buildPending(flags: {
 }): string[] {
   const pending: string[] = [];
   if (!flags.xUsernameSet) pending.push("set_x_username");
-  if (!flags.xFollowed) pending.push("verify_x_follow");
-  if (!flags.tgJoined) pending.push("verify_telegram");
   if (!flags.walletLinked) pending.push("link_wallet");
   if (!flags.isCryptoVerified || flags.verificationStatus !== "verified") {
     pending.push("complete_eligibility");
@@ -51,8 +49,8 @@ router.get("/verification", async (req, res, next) => {
     const verificationStatus = (row.data.verification_status as string | null) ?? null;
     const isCryptoVerified = row.data.is_crypto_verified === true;
     const eligibilityPassed = isCryptoVerified && verificationStatus === "verified";
-    const socialGatesComplete = xFollowed && tgJoined;
-    const payoutGatesComplete = socialGatesComplete && walletLinked;
+    const socialGatesComplete = true;
+    const payoutGatesComplete = walletLinked;
 
     const flags = {
       xUsernameSet,

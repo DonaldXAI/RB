@@ -116,11 +116,11 @@ Founder / payout gates (no eligibility step):
     "xUsernameSet": true,
     "xFollowed": true,
     "tgJoined": false,
-    "walletLinked": true,
+    "walletLinked": false,
     "payoutGatesComplete": false,
     "canRequestPayout": false
   },
-  "pending": ["verify_telegram"],
+  "pending": ["link_wallet"],
   "campaignsAwaitingDeposit": 1
 }
 ```
@@ -144,7 +144,7 @@ Founder / payout gates (no eligibility step):
 }
 ```
 
-`pending` item codes: `set_x_username` | `verify_x_follow` | `verify_telegram` | `link_wallet`
+`pending` item codes: `set_x_username` | `link_wallet` (payout does not require X follow or Telegram)
 
 ---
 
@@ -196,17 +196,17 @@ Signed-in onboarding (includes raider eligibility):
 }
 ```
 
-`pending` codes: `set_x_username` | `verify_x_follow` | `verify_telegram` | `link_wallet` | `complete_eligibility`
+`pending` codes: `set_x_username` | `link_wallet` | `complete_eligibility`
 
 **Fix actions:**
 
 | pending code | Action |
 |--------------|--------|
 | `set_x_username` | Update profile `x_username` (client) |
-| `verify_x_follow` | `POST /api/social/verify-x` `{}` |
-| `verify_telegram` | `POST /api/social/verify-telegram` |
-| `link_wallet` | Update profile `wallet_address` |
+| `link_wallet` | Update profile `wallet_address` (required for payout) |
 | `complete_eligibility` | `POST /api/eligibility/verify` `{}` |
+
+Optional (not payout gates): `POST /api/social/verify-x`, `POST /api/social/verify-telegram`
 
 Use **`GET /api/founders/flags`** for founder-only UI (skip `complete_eligibility`).  
 Use **`GET /api/account/verification`** for raider onboarding.

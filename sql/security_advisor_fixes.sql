@@ -25,12 +25,21 @@ begin
     or new.is_banned is distinct from old.is_banned
     or new.badge_multiplier is distinct from old.badge_multiplier
     or new.x_badge_type is distinct from old.x_badge_type
+    or new.rhive_tier is distinct from old.rhive_tier
+    or new.rhive_usd_value is distinct from old.rhive_usd_value
+    or new.rhive_balance is distinct from old.rhive_balance
+    or new.rhive_tier_checked_at is distinct from old.rhive_tier_checked_at
+    or new.rhive_perks_opt_in is distinct from old.rhive_perks_opt_in
   then
     raise exception 'FORBIDDEN';
   end if;
   return new;
 end;
 $$;
+
+revoke all on function public.profiles_block_sensitive_client_update() from public;
+revoke all on function public.profiles_block_sensitive_client_update() from anon, authenticated;
+grant execute on function public.profiles_block_sensitive_client_update() to service_role;
 
 -- 2) Legacy Lovable RPCs — not used by Render worker; block browser execution
 do $$

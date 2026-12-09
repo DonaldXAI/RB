@@ -11,7 +11,12 @@ begin
     'used_transactions',
     'campaign_templates',
     'campaign_drafts',
-    'saved_campaigns'
+    'saved_campaigns',
+    'rhive_buyback_receipts',
+    'campaigns',
+    'submissions',
+    'payout_requests',
+    'ad_banner_bookings'
   ]
   loop
     execute format('drop policy if exists client_no_access on public.%I', tbl);

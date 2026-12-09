@@ -17,6 +17,7 @@ alter table if exists public.admin_audit_logs enable row level security;
 alter table if exists public.campaign_templates enable row level security;
 alter table if exists public.campaign_drafts enable row level security;
 alter table if exists public.saved_campaigns enable row level security;
+alter table if exists public.rhive_buyback_receipts enable row level security;
 
 -- 2) Revoke broad table access from browser keys (service_role unchanged)
 revoke all on table public.campaigns from anon, authenticated;
@@ -29,6 +30,7 @@ revoke all on table public.ad_banner_bookings from anon, authenticated;
 revoke all on table public.campaign_templates from anon, authenticated;
 revoke all on table public.campaign_drafts from anon, authenticated;
 revoke all on table public.saved_campaigns from anon, authenticated;
+revoke all on table public.rhive_buyback_receipts from anon, authenticated;
 
 -- profiles: read own row only; no client updates to balances / strikes (Render worker only)
 revoke all on table public.profiles from anon, authenticated;
@@ -63,6 +65,11 @@ begin
     or new.is_banned is distinct from old.is_banned
     or new.badge_multiplier is distinct from old.badge_multiplier
     or new.x_badge_type is distinct from old.x_badge_type
+    or new.rhive_tier is distinct from old.rhive_tier
+    or new.rhive_usd_value is distinct from old.rhive_usd_value
+    or new.rhive_balance is distinct from old.rhive_balance
+    or new.rhive_tier_checked_at is distinct from old.rhive_tier_checked_at
+    or new.rhive_perks_opt_in is distinct from old.rhive_perks_opt_in
   then
     raise exception 'FORBIDDEN';
   end if;
@@ -74,6 +81,10 @@ drop trigger if exists profiles_block_sensitive_client_update on public.profiles
 create trigger profiles_block_sensitive_client_update
   before update on public.profiles
   for each row execute function public.profiles_block_sensitive_client_update();
+
+revoke all on function public.profiles_block_sensitive_client_update() from public;
+revoke all on function public.profiles_block_sensitive_client_update() from anon, authenticated;
+grant execute on function public.profiles_block_sensitive_client_update() to service_role;
 
 drop policy if exists profiles_update_own_safe on public.profiles;
 create policy profiles_update_own_safe

@@ -6,7 +6,7 @@ import { socialVerifyLimiter } from "../middleware/rateLimits.js";
 import { assessBotRisk } from "../services/openai.js";
 import { verifyChannelMembership, verifyTelegramLoginWidget } from "../services/telegram.js";
 import { persistXBadge } from "../lib/xBadge.js";
-import { getUserProfile, verifyOfficialFollow } from "../services/twitter.js";
+import { getUserProfile } from "../services/twitter.js";
 
 const router = Router();
 router.use(requireUser);
@@ -26,13 +26,9 @@ router.post("/verify-x", socialVerifyLimiter, async (req, res, next) => {
     const risk = await assessBotRisk(xProfile);
     if (risk.isBotLikely) throw new HttpError(403, "X account did not pass the bot check");
 
-    const follows = await verifyOfficialFollow(username);
-    if (!follows) throw new HttpError(400, "X account does not follow the official RaidHive account");
-
     const { data, error } = await supabase
       .from("profiles")
       .update({
-        x_followed: true,
         x_followers: xProfile.followers,
         x_badge_type: badge.xBadgeType,
       })

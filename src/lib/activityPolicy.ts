@@ -6,7 +6,7 @@ export const MIN_LIFETIME_PUBLIC_POSTS = 15;
 /** Tweets fetched from timeline (up to 5 API pages × 20). */
 export const ACTIVITY_TWEET_SAMPLE_SIZE = 100;
 
-/** Max pages from twitterapi.io user/last_tweets per verify (cost vs depth). */
+/** Max timeline pages from official X API v2 per eligibility verify. */
 export const ACTIVITY_TWEET_MAX_PAGES = 5;
 
 /** Share of the sample that should mention crypto (e.g. 25 → 25 of 100 at full depth). */

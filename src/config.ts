@@ -9,6 +9,7 @@ if (typeof globalThis.WebSocket === "undefined") {
 import bs58 from "bs58";
 import OpenAI from "openai";
 import { z } from "zod";
+import { BOUNTY_CATEGORIES, type BountyCategory } from "./lib/bountyCategories.js";
 import { rhiveFounderFeeDiscountRate, type RhiveTier } from "./lib/rhiveTier.js";
 import { assertKeylessEnvironment, assertProductionOrigins } from "./security/keylessEnv.js";
 
@@ -23,7 +24,8 @@ const EnvSchema = z.object({
   ESCROW_WALLET_ADDRESS: z.string().min(32),
   REVENUE_WALLET_ADDRESS: z.string().min(32),
   USDC_MINT_ADDRESS: z.string().min(32).default(MAINNET_USDC_MINT),
-  TWITTERAPI_IO_KEY: z.string().min(1),
+  /** Official X API v2 app-only bearer (developer.x.com). Required for eligibility profile/timeline reads. */
+  X_API_BEARER_TOKEN: z.string().min(10),
   OFFICIAL_X_USERNAME: z.string().min(1),
   OPENAI_API_KEY: z.string().min(1),
   TELEGRAM_BOT_TOKEN: z.string().min(1),
@@ -35,6 +37,8 @@ const EnvSchema = z.object({
   RHIVE_MINT_ADDRESS: z.string().min(32).optional(),
   RHIVE_SILVER_USD: z.coerce.number().positive().default(50),
   RHIVE_GOLD_USD: z.coerce.number().positive().default(250),
+  /** Pools at or above this USDC need admin compliance approval before deposit. */
+  CAMPAIGN_ADMIN_REVIEW_MIN_USDC: z.coerce.number().positive().default(500),
 });
 
 function parseCorsExtraOrigins(raw: string): string[] {
@@ -101,6 +105,7 @@ function loadConfig() {
     RHIVE_SILVER_USD: data.RHIVE_SILVER_USD,
     RHIVE_GOLD_USD: data.RHIVE_GOLD_USD,
     rhiveTiersEnabled: Boolean(RHIVE_MINT_ADDRESS),
+    campaignAdminReviewMinUsdc: data.CAMPAIGN_ADMIN_REVIEW_MIN_USDC,
   };
 }
 
@@ -120,9 +125,12 @@ export const REFERRAL_VEST_BONUS_USDC = 0.05;
 export const PLATFORM_FEE_RATE = 0.1;
 export const USDC_DECIMALS = 6;
 
-export const RAID_ACTIONS = ["follow", "repost", "reply", "quote", "post"] as const;
-export type RaidAction = (typeof RAID_ACTIONS)[number];
-export const GRADED_ACTIONS = new Set<RaidAction>(["reply", "quote", "post"]);
+export const BOUNTY_CATEGORIES_EXPORT = BOUNTY_CATEGORIES;
+export type { BountyCategory };
+
+/** @deprecated Use BOUNTY_CATEGORIES — kept for DB column action_type storage name. */
+export const RAID_ACTIONS = BOUNTY_CATEGORIES;
+export type RaidAction = BountyCategory;
 
 export const supabase = createClient(config.SUPABASE_URL, config.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -222,7 +230,6 @@ const DB_MESSAGES: Record<string, { status: number; message: string }> = {
   PROFILE_NOT_FOUND: { status: 404, message: "Profile not found" },
   BANNED: { status: 403, message: "This profile is banned" },
   TOO_MANY_STRIKES: { status: 403, message: "Payouts are locked after 3 strikes" },
-  SOCIAL_GATES: { status: 403, message: "Verify X and Telegram before requesting a payout" },
   INSUFFICIENT_AVAILABLE: { status: 400, message: "Available balance is too low" },
   NET_NOT_POSITIVE: { status: 400, message: "Payout does not cover the network fee" },
   PAYOUT_NOT_QUEUED: { status: 409, message: "Payout request is no longer queued" },

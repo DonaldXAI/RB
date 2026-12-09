@@ -1,0 +1,255 @@
+import type { NextFunction, Request, Response } from "express";
+import { Router } from "express";
+import { z } from "zod";
+import {
+  asUsdc,
+  BOUNTY_CATEGORIES_EXPORT as BOUNTY_CATEGORIES,
+  type BountyCategory,
+  HttpError,
+  parseBody,
+  supabase,
+  throwDb,
+  VESTING_HOURS,
+} from "../config.js";
+import {
+  BOUNTY_CATEGORY_LABELS,
+  CATEGORIES_MAY_USE_X_POST,
+  isBountyCategory,
+} from "../lib/bountyCategories.js";
+import { submissionRequiresPublicDisclosure } from "../lib/bountyDisclosure.js";
+import { currentUser, requireUser } from "../middleware/auth.js";
+import { bountiesSubmitLimiter } from "../middleware/rateLimits.js";
+import { afterVerifiedRaid } from "../services/campaignBroadcasts.js";
+import { getRhivePerksContext } from "../services/rhiveProfile.js";
+import { gradeBountySubmission } from "../services/submissionGrader.js";
+import { isXStatusUrl, voluntaryXPostProof } from "../services/xOfficial.js";
+
+const router = Router();
+
+type CampaignRow = {
+  id: string;
+  status: string;
+  created_at: string;
+  ends_at: string;
+  remaining_budget_usdc: number | string;
+  min_followers: number | string;
+  base_rates: Record<string, number> | null;
+  project_brief: string | null;
+  brief: string | null;
+  deliverable_requirements: string | null;
+  requires_x_post: boolean | null;
+  disclosure_required: boolean | null;
+};
+
+const httpsUrl = z
+  .string()
+  .trim()
+  .url()
+  .max(2048)
+  .refine((value) => value.startsWith("https://"), "URL must use https");
+
+export async function bountySubmitHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const user = currentUser(req);
+    const replaceRejected = req.originalUrl.includes("/resubmit");
+    const body = parseBody(
+      z.object({
+        campaignId: z.string().uuid(),
+        bountyCategory: z.enum([...BOUNTY_CATEGORIES] as [BountyCategory, ...BountyCategory[]]),
+        deliverableUrl: httpsUrl.optional(),
+        deliverableText: z.string().trim().min(40).max(20_000),
+      }),
+      req.body,
+    );
+
+    if (!isBountyCategory(body.bountyCategory)) throw new HttpError(400, "Invalid bounty category");
+
+    const profileResult = await supabase
+      .from("profiles")
+      .select("x_username, badge_multiplier")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (profileResult.error) throwDb(profileResult.error, "load creator profile");
+    const xUsername = profileResult.data?.x_username as string | null;
+    if (!xUsername) throw new HttpError(400, "Set your X username before submitting work");
+
+    const multiplier = asUsdc(profileResult.data?.badge_multiplier ?? 1);
+    if (multiplier < 1 || multiplier > 2) throw new HttpError(409, "Badge multiplier is out of range");
+
+    const existing = await supabase
+      .from("submissions")
+      .select("id, status")
+      .eq("campaign_id", body.campaignId)
+      .eq("raider_id", user.id)
+      .maybeSingle();
+    if (existing.error) throwDb(existing.error, "check submission");
+    if (existing.data) {
+      if (replaceRejected && existing.data.status === "rejected") {
+        await supabase
+          .from("submissions")
+          .delete()
+          .eq("id", existing.data.id)
+          .eq("raider_id", user.id)
+          .eq("status", "rejected");
+      } else {
+        throw new HttpError(409, "You already submitted work for this bounty");
+      }
+    }
+
+    const campaignResult = await supabase.from("campaigns").select("*").eq("id", body.campaignId).maybeSingle();
+    if (campaignResult.error) throwDb(campaignResult.error, "load bounty");
+    const campaign = campaignResult.data as CampaignRow | null;
+    if (!campaign) throw new HttpError(404, "Bounty not found");
+    if (campaign.status !== "active") throw new HttpError(409, "Bounty is not active");
+    if (Date.parse(campaign.ends_at) <= Date.now()) throw new HttpError(409, "Bounty has ended");
+
+    const rhiveCtx = await getRhivePerksContext(user.id);
+    if (rhiveCtx.perksActive && rhiveCtx.activeTier) {
+      const { canRaidPoolNow, raidPoolClosedReason } = await import("../lib/rhiveTier.js");
+      const activatedAtMs = Date.parse(campaign.created_at);
+      if (!canRaidPoolNow(activatedAtMs, rhiveCtx.activeTier)) {
+        throw new HttpError(403, raidPoolClosedReason(rhiveCtx.activeTier));
+      }
+    }
+
+    const rates = campaign.base_rates ?? {};
+    const baseRate = Number(rates[body.bountyCategory]);
+    if (!Number.isFinite(baseRate) || baseRate <= 0) {
+      throw new HttpError(400, "This bounty category is not funded");
+    }
+
+    const requiresXPost = campaign.requires_x_post === true;
+    const isOffX = body.bountyCategory === "product_testing_feedback";
+
+    if (requiresXPost && isOffX) {
+      throw new HttpError(400, "This bounty expects a voluntary public post; choose an on-X category.");
+    }
+
+    let deliverableUrl = body.deliverableUrl ?? "";
+    let gradingText = body.deliverableText;
+
+    if (body.deliverableUrl) {
+      if (isXStatusUrl(body.deliverableUrl)) {
+        if (!CATEGORIES_MAY_USE_X_POST.has(body.bountyCategory)) {
+          throw new HttpError(400, "This category uses in-app or file deliverables, not X post URLs.");
+        }
+        const proof = await voluntaryXPostProof(body.deliverableUrl, xUsername);
+        deliverableUrl = proof.url;
+        gradingText = `${body.deliverableText}\n\n---\nVoluntary X post (oEmbed/API):\n${proof.textForGrading}`;
+      }
+    } else if (!isOffX) {
+      throw new HttpError(400, "deliverableUrl (https) is required for this bounty category.");
+    }
+
+    const disclosureRequired = submissionRequiresPublicDisclosure({
+      campaignRequiresXPost: requiresXPost,
+      bountyCategory: body.bountyCategory,
+      deliverableUrl: deliverableUrl || body.deliverableUrl,
+    });
+    if (
+      disclosureRequired &&
+      campaign.disclosure_required === false
+    ) {
+      throw new HttpError(400, "This campaign requires sponsorship disclosure for public X posts but disclosure was disabled at launch.");
+    }
+
+    const projectBrief = (campaign.project_brief ?? campaign.brief ?? "").trim();
+    const rubric = (campaign.deliverable_requirements ?? campaign.brief ?? "").trim();
+
+    const grade = await gradeBountySubmission({
+      bountyCategory: body.bountyCategory,
+      projectBrief,
+      deliverableRequirements: rubric,
+      deliverableText: gradingText,
+      deliverableUrl,
+      disclosureRequired,
+    });
+
+    const rhiveMult = rhiveCtx.perksActive && rhiveCtx.activeTier
+      ? (await import("../lib/rhiveTier.js")).rhivePayoutMultiplier(rhiveCtx.activeTier)
+      : 1;
+    const payoutAmount = asUsdc(baseRate * multiplier * rhiveMult);
+    if (asUsdc(campaign.remaining_budget_usdc) < payoutAmount) {
+      throw new HttpError(409, "Bounty budget cannot cover this payout");
+    }
+
+    const minRate = minCategoryRate(rates);
+
+    if (!grade.approved) {
+      const rejected = await supabase
+        .from("submissions")
+        .insert({
+          campaign_id: campaign.id,
+          raider_id: user.id,
+          action_type: body.bountyCategory,
+          tweet_url: deliverableUrl,
+          tweet_text: gradingText.slice(0, 8_000),
+          deliverable_url: deliverableUrl,
+          deliverable_text: gradingText.slice(0, 8_000),
+          status: "rejected",
+          ai_reason: grade.reason,
+          earned_usdc: payoutAmount,
+          vested: false,
+        })
+        .select("id, status, ai_reason, earned_usdc")
+        .single();
+      if (rejected.error) throwDb(rejected.error, "reject submission");
+      res.status(201).json({ ok: true, submission: rejected.data, grade });
+      return;
+    }
+
+    const vestsAt = new Date(Date.now() + VESTING_HOURS * 60 * 60 * 1000).toISOString();
+    const created = await supabase.rpc("apply_verified_raid", {
+      p_campaign_id: campaign.id,
+      p_raider_id: user.id,
+      p_amount: payoutAmount,
+      p_min_rate: minRate,
+      p_action_type: body.bountyCategory,
+      p_tweet_url: deliverableUrl,
+      p_tweet_text: gradingText.slice(0, 8_000),
+      p_ai_reason: grade.reason,
+      p_vests_at: vestsAt,
+    });
+    if (created.error) throwDb(created.error, "verify submission");
+
+    void afterVerifiedRaid(campaign.id);
+
+    res.status(201).json({
+      ok: true,
+      submission: {
+        id: created.data,
+        status: "verified",
+        earnedUsdc: payoutAmount,
+        vestsAt,
+        bountyCategory: body.bountyCategory,
+        categoryLabel: BOUNTY_CATEGORY_LABELS[body.bountyCategory],
+      },
+      grade,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+function minCategoryRate(rates: Record<string, number>): number {
+  const positives = BOUNTY_CATEGORIES.map((cat) => Number(rates[cat])).filter((rate) => Number.isFinite(rate) && rate > 0);
+  if (!positives.length) return 0;
+  return asUsdc(Math.min(...positives));
+}
+
+router.get("/categories", (_req, res) => {
+  res.json({
+    ok: true,
+    categories: BOUNTY_CATEGORIES.map((id) => ({
+      id,
+      label: BOUNTY_CATEGORY_LABELS[id],
+      mayUseXPost: CATEGORIES_MAY_USE_X_POST.has(id),
+    })),
+  });
+});
+
+router.use(requireUser);
+router.post("/submit", bountiesSubmitLimiter, bountySubmitHandler);
+router.post("/resubmit", bountiesSubmitLimiter, bountySubmitHandler);
+
+export default router;

@@ -47,7 +47,7 @@
 
 **Render env (at token launch):** `RHIVE_MINT_ADDRESS`, optional `RHIVE_SILVER_USD=50`, `RHIVE_GOLD_USD=250`. Until mint is set, tier perks are **off** (starter behavior).
 
-**Optional for users:** $RHIVE does **not** replace eligibility, X follow, Telegram, or X pay badge payouts. Checking tier is optional (`POST /api/rhive/sync`). **Perks apply only after** `POST /api/rhive/perks/enable` (wallet on profile). Without opt-in, raids behave as before (X `badge_multiplier` only, no pool timers, full founder/ad fees).
+**Optional for users:** $RHIVE does **not** replace eligibility or X pay badge payouts. X/Telegram social verifies are optional (not payout gates). Checking tier is optional (`POST /api/rhive/sync`). **Perks apply only after** `POST /api/rhive/perks/enable` (wallet on profile). Without opt-in, raids behave as before (X `badge_multiplier` only, no pool timers, full founder/ad fees).
 
 | Tier | USD held in profile wallet | RaidHive perks (when opted in) |
 |------|----------------------------|----------------|
@@ -96,18 +96,26 @@
 
 ### Launch campaign (founder)
 
-`POST /api/campaigns/launch` — body accepts camelCase or snake_case: `projectName`, `totalBudgetUsdc` (min 10), `baseRates`, optional `durationHours` / `endsAt`, `draftId`.
+`POST /api/campaigns/launch` — `projectBrief`, `deliverableRequirements`, `bountyRates` / `baseRates`, `complianceAcknowledged: true`, optional `requiresXPost`, `disclosureRequired` (default true). Min pool **50 USDC**. Regex + OpenAI compliance on launch (**fail-closed** if AI unavailable).
+
+If `totalBudgetUsdc` ≥ `CAMPAIGN_ADMIN_REVIEW_MIN_USDC` (default 500): `status` = `pending_admin_review`, `deposit` = null until admin approves.
 
 ```json
 {
   "ok": true,
   "campaign": { ... },
-  "status": "awaiting_deposit",
+  "status": "awaiting_deposit | pending_admin_review",
+  "pendingAdminReview": false,
+  "adminReviewMinUsdc": 500,
   "deposit": { "escrowUsdc", "revenueUsdc", "platformFeeUsdc", "boostFeeUsdc" }
 }
 ```
 
-Then `POST /api/campaigns/verify-deposit`.
+Admin: `GET /api/admin/campaigns?status=pending_admin_review` → `POST /api/admin/campaigns/compliance-review` `{ "campaignId", "decision": "approve" | "reject", "reason" }` (reason required on reject). Approve re-runs compliance scan.
+
+Then `POST /api/campaigns/verify-deposit` (only when `awaiting_deposit`).
+
+**Creator disclosure:** enforced server-side only when submitting a **public X post** (status URL or `requiresXPost`); in-app bounties skip `#ad` checks.
 
 ### Founder — all campaigns + aggregates
 
@@ -301,14 +309,14 @@ Success:
 
 ## 3. Founder / raider proof & verification flags
 
-### Social gates (required before payout)
+### Social flags (optional — not required for payout)
 
 | Flag | Set by |
 |------|--------|
-| `x_followed` | `POST /api/social/verify-x` — body `{}`. Returns `{ ok, profile: { x_username, x_followed, x_followers } }`. Requires `x_username` on profile. |
-| `tg_joined` | `POST /api/social/verify-telegram` — `{ "telegramUserId": "...", "authData": { ... } optional }`. Returns `{ ok, profile: { telegram_user_id, tg_joined } }`. |
+| `x_followed` | `POST /api/social/verify-x` — body `{}`. Optional community badge only. |
+| `tg_joined` | `POST /api/social/verify-telegram` — optional; Telegram channel onboarding, not a payout gate. |
 
-If either false, payout fails with **403** `"Verify X and Telegram before requesting a payout"` (`SOCIAL_GATES`).
+**Payout** (`POST /api/payouts/request`): requires linked **wallet**, sufficient **available USDC**, not banned, &lt; 3 strikes. No X follow or Telegram subscribe check.
 
 ### Crypto eligibility (raider)
 

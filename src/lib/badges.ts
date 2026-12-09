@@ -9,7 +9,7 @@ export type ProfileBadgeItem = {
 };
 
 export type ProfileBadges = {
-  /** X Premium / org / gov tier from twitterapi.io (pay multiplier only; not RaidHive approval). */
+  /** X Premium / org / gov tier from official X API (pay multiplier only; not RaidHive approval). */
   xBadgeType: XBadgeType;
   /** Passed full RaidHive eligibility (the RaidHive logo seal). */
   raidHiveVerified: boolean;

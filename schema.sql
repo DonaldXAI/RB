@@ -1,4 +1,5 @@
--- RaidHive schema. Run in the Supabase SQL editor on an empty project.
+-- RaidHive schema (creator bounties). Run on an empty Supabase project.
+-- If you already applied an older raid schema with test rows, use sql/greenfield_reset.sql instead.
 -- The API uses the service role. RLS is enabled with no policies, so the
 -- anon and authenticated keys cannot read or write these tables.
 --
@@ -39,7 +40,16 @@ create table public.campaigns (
   id uuid primary key default gen_random_uuid(),
   founder_id uuid not null references public.profiles (id),
   status text not null default 'awaiting_deposit'
-    check (status in ('awaiting_deposit', 'active', 'paused', 'hidden', 'expired', 'refund_queued', 'completed')),
+    check (status in (
+      'awaiting_deposit',
+      'pending_admin_review',
+      'active',
+      'paused',
+      'hidden',
+      'expired',
+      'refund_queued',
+      'completed'
+    )),
   total_budget_usdc numeric not null check (total_budget_usdc > 0),
   platform_fee_usdc numeric not null default 0 check (platform_fee_usdc >= 0),
   boost_fee_usdc numeric not null default 0 check (boost_fee_usdc >= 0),
@@ -48,12 +58,22 @@ create table public.campaigns (
   deposit_tx_hash text,
   ends_at timestamptz not null,
   min_followers integer not null default 0 check (min_followers >= 0),
-  -- keys: follow, repost, reply, quote, post
-  base_rates jsonb not null,
+  -- keys: original_thread_or_article, creative_media, product_testing_feedback, ...
+  base_rates jsonb not null default '{}'::jsonb,
   brief text not null default '',
+  project_brief text not null default '',
+  deliverable_requirements text not null default '',
+  requires_x_post boolean not null default false,
+  disclosure_required boolean not null default true,
+  compliance_acknowledged_at timestamptz,
+  project_name text,
+  project_handle text,
   ticker_or_hashtag text not null default '',
-  target_tweet_id text,
-  target_username text,
+  tg_funded_broadcast_at timestamptz,
+  tg_low_budget_broadcast_at timestamptz,
+  tg_completed_broadcast_at timestamptz,
+  admin_compliance_reviewed_at timestamptz,
+  admin_compliance_rejection_reason text,
   created_at timestamptz not null default now()
 );
 
@@ -67,9 +87,17 @@ create table public.submissions (
   id uuid primary key default gen_random_uuid(),
   campaign_id uuid not null references public.campaigns (id),
   raider_id uuid not null references public.profiles (id),
-  action_type text not null check (action_type in ('follow', 'repost', 'reply', 'quote', 'post')),
-  tweet_url text not null,
+  action_type text not null check (action_type in (
+    'original_thread_or_article',
+    'creative_media',
+    'product_testing_feedback',
+    'research_and_translation',
+    'community_content'
+  )),
+  tweet_url text not null default '',
   tweet_text text not null default '',
+  deliverable_url text,
+  deliverable_text text,
   status text not null check (status in ('rejected', 'verified')),
   ai_reason text not null default '',
   earned_usdc numeric not null default 0 check (earned_usdc >= 0),
@@ -345,7 +373,6 @@ begin
   if not found then raise exception 'PROFILE_NOT_FOUND'; end if;
   if prof.is_banned then raise exception 'BANNED'; end if;
   if prof.strikes >= 3 then raise exception 'TOO_MANY_STRIKES'; end if;
-  if prof.x_followed is not true or prof.tg_joined is not true then raise exception 'SOCIAL_GATES'; end if;
   if prof.available_usdc < p_gross then raise exception 'INSUFFICIENT_AVAILABLE'; end if;
   if p_net <= 0 then raise exception 'NET_NOT_POSITIVE'; end if;
 
@@ -385,7 +412,6 @@ begin
   if not found then raise exception 'PROFILE_NOT_FOUND'; end if;
   if prof.is_banned then raise exception 'BANNED'; end if;
   if prof.strikes >= 3 then raise exception 'TOO_MANY_STRIKES'; end if;
-  if prof.x_followed is not true or prof.tg_joined is not true then raise exception 'SOCIAL_GATES'; end if;
   if prof.available_usdc < p_amount_usdc then raise exception 'INSUFFICIENT_AVAILABLE'; end if;
 
   net_amount := round(p_amount_usdc - gas_fee, 6);

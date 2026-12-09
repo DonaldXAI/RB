@@ -1,22 +1,33 @@
 import { asUsdc } from "../config.js";
+import { BOUNTY_CATEGORY_LABELS, type BountyCategory } from "./bountyCategories.js";
 
 export const PUBLIC_CAMPAIGN_COLUMNS =
-  "id, status, project_name, project_handle, brief, ticker_or_hashtag, target_username, target_tweet_id, min_followers, base_rates, remaining_budget_usdc, total_budget_usdc, ends_at, created_at";
+  "id, status, project_name, project_handle, brief, project_brief, deliverable_requirements, requires_x_post, disclosure_required, min_followers, base_rates, remaining_budget_usdc, total_budget_usdc, ends_at, created_at";
 
 export type CampaignBrowseRow = Record<string, unknown>;
 
 export function mapPublicCampaign(row: CampaignBrowseRow) {
+  const baseRates = (row.base_rates as Record<string, number>) ?? {};
+  const bountyRates = Object.fromEntries(
+    Object.entries(baseRates).filter(([key, value]) => {
+      return Object.prototype.hasOwnProperty.call(BOUNTY_CATEGORY_LABELS, key) && Number(value) > 0;
+    }),
+  ) as Partial<Record<BountyCategory, number>>;
+
   return {
     campaignId: row.id,
+    bountyId: row.id,
     status: row.status,
     projectName: row.project_name ?? null,
     projectHandle: row.project_handle ?? null,
-    brief: row.brief ?? "",
-    tickerOrHashtag: row.ticker_or_hashtag ?? "",
-    targetUsername: row.target_username ?? null,
-    targetTweetId: row.target_tweet_id ?? null,
+    projectBrief: row.project_brief ?? row.brief ?? "",
+    deliverableRequirements: row.deliverable_requirements ?? row.brief ?? "",
+    requiresXPost: row.requires_x_post === true,
+    disclosureRequired: row.disclosure_required !== false,
     minFollowers: Number(row.min_followers ?? 0),
-    baseRates: (row.base_rates as Record<string, number>) ?? {},
+    bountyRates,
+    /** @deprecated Use bountyRates */
+    baseRates: bountyRates,
     remainingBudgetUsdc: asUsdc(row.remaining_budget_usdc),
     totalBudgetUsdc: asUsdc(row.total_budget_usdc),
     endsAt: row.ends_at,
