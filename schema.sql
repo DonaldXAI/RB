@@ -58,9 +58,8 @@ create table public.campaigns (
   deposit_tx_hash text,
   ends_at timestamptz not null,
   min_followers integer not null default 0 check (min_followers >= 0),
-  -- keys: original_thread_or_article, creative_media, product_testing_feedback, ...
+  -- keys: meme_pack, lore_alpha, short_video, beta_test, custom_task
   base_rates jsonb not null default '{}'::jsonb,
-  brief text not null default '',
   project_brief text not null default '',
   deliverable_requirements text not null default '',
   requires_x_post boolean not null default false,
@@ -68,7 +67,6 @@ create table public.campaigns (
   compliance_acknowledged_at timestamptz,
   project_name text,
   project_handle text,
-  ticker_or_hashtag text not null default '',
   tg_funded_broadcast_at timestamptz,
   tg_low_budget_broadcast_at timestamptz,
   tg_completed_broadcast_at timestamptz,
@@ -88,11 +86,11 @@ create table public.submissions (
   campaign_id uuid not null references public.campaigns (id),
   raider_id uuid not null references public.profiles (id),
   action_type text not null check (action_type in (
-    'original_thread_or_article',
-    'creative_media',
-    'product_testing_feedback',
-    'research_and_translation',
-    'community_content'
+    'meme_pack',
+    'lore_alpha',
+    'short_video',
+    'beta_test',
+    'custom_task'
   )),
   tweet_url text not null default '',
   tweet_text text not null default '',

@@ -194,7 +194,6 @@ function parseLaunchBody(body: unknown) {
     requiresXPost,
     disclosureRequired,
     complianceAcknowledged,
-    brief: projectBrief.slice(0, 5000),
     draftId: raw.draftId ?? raw.draft_id ?? null,
   };
 }
@@ -240,13 +239,11 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
         ends_at: body.endsAt,
         min_followers: body.minFollowers,
         base_rates: body.baseRates,
-        brief: body.brief,
         project_brief: body.projectBrief,
         deliverable_requirements: body.deliverableRequirements,
         requires_x_post: body.requiresXPost,
         disclosure_required: body.disclosureRequired,
         compliance_acknowledged_at: body.complianceAcknowledged ? new Date().toISOString() : null,
-        ticker_or_hashtag: "",
       })
       .select(PUBLIC_CAMPAIGN_COLUMNS)
       .single();

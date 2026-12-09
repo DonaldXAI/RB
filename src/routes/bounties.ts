@@ -14,6 +14,7 @@ import {
 import {
   BOUNTY_CATEGORY_LABELS,
   CATEGORIES_MAY_USE_X_POST,
+  CATEGORIES_URL_OPTIONAL,
   isBountyCategory,
 } from "../lib/bountyCategories.js";
 import { submissionRequiresPublicDisclosure } from "../lib/bountyDisclosure.js";
@@ -119,10 +120,10 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
     }
 
     const requiresXPost = campaign.requires_x_post === true;
-    const isOffX = body.bountyCategory === "product_testing_feedback";
+    const urlOptional = CATEGORIES_URL_OPTIONAL.has(body.bountyCategory);
 
-    if (requiresXPost && isOffX) {
-      throw new HttpError(400, "This bounty expects a voluntary public post; choose an on-X category.");
+    if (requiresXPost && body.bountyCategory === "beta_test") {
+      throw new HttpError(400, "This bounty expects a voluntary public post; choose a category that supports X posts.");
     }
 
     let deliverableUrl = body.deliverableUrl ?? "";
@@ -137,7 +138,7 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
         deliverableUrl = proof.url;
         gradingText = `${body.deliverableText}\n\n---\nVoluntary X post (oEmbed/API):\n${proof.textForGrading}`;
       }
-    } else if (!isOffX) {
+    } else if (!urlOptional) {
       throw new HttpError(400, "deliverableUrl (https) is required for this bounty category.");
     }
 

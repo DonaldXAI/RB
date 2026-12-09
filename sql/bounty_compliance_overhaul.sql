@@ -82,36 +82,40 @@ end $$;
 -- -----------------------------------------------------------------------------
 alter table public.submissions drop constraint if exists submissions_action_type_check;
 
+-- Legacy engagement + generic bounty types -> web3 categories (see bounty_web3_categories.sql for full remap).
 update public.submissions
 set action_type = case action_type
-  when 'post' then 'original_thread_or_article'
-  when 'quote' then 'original_thread_or_article'
-  when 'reply' then 'community_content'
-  when 'repost' then 'community_content'
-  when 'follow' then 'community_content'
+  when 'post' then 'lore_alpha'
+  when 'quote' then 'lore_alpha'
+  when 'reply' then 'custom_task'
+  when 'repost' then 'custom_task'
+  when 'follow' then 'custom_task'
+  when 'original_thread_or_article' then 'lore_alpha'
+  when 'creative_media' then 'meme_pack'
+  when 'product_testing_feedback' then 'beta_test'
+  when 'research_and_translation' then 'lore_alpha'
+  when 'community_content' then 'custom_task'
   else action_type
-end
-where action_type in ('follow', 'repost', 'reply', 'quote', 'post');
+end;
 
--- Any other unknown legacy value -> community_content so constraint can be applied
 update public.submissions
-set action_type = 'community_content'
+set action_type = 'custom_task'
 where action_type is null
    or action_type not in (
-     'original_thread_or_article',
-     'creative_media',
-     'product_testing_feedback',
-     'research_and_translation',
-     'community_content'
+     'meme_pack',
+     'lore_alpha',
+     'short_video',
+     'beta_test',
+     'custom_task'
    );
 
 alter table public.submissions add constraint submissions_action_type_check
   check (action_type in (
-    'original_thread_or_article',
-    'creative_media',
-    'product_testing_feedback',
-    'research_and_translation',
-    'community_content'
+    'meme_pack',
+    'lore_alpha',
+    'short_video',
+    'beta_test',
+    'custom_task'
   ));
 
 -- -----------------------------------------------------------------------------

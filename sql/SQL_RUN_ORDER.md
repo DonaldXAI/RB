@@ -15,7 +15,9 @@ Run each script in the **SQL Editor** (one paste per file). Paths are under `rai
 7. `sql/campaign_telegram_broadcasts.sql`  
 8. `sql/rhive_buyback_receipts.sql`  
 9. `sql/bounty_compliance_overhaul.sql` — bounty model + submission types + payout RPCs (no social gates)  
-10. `sql/campaign_admin_compliance_review.sql` — `pending_admin_review` + admin columns  
+10. `sql/bounty_web3_categories.sql` — meme/web3 category ids (`meme_pack`, `lore_alpha`, …)  
+11. `sql/campaign_admin_compliance_review.sql` — `pending_admin_review` + admin columns  
+12. `sql/drop_legacy_raid_columns.sql` — drop raid-era **columns** (not tables)  
 11. `sql/security_rls_hardening.sql` — recommended  
 
 **Skip:** `expire_legacy_engagement_campaigns.sql`  

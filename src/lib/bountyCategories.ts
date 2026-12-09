@@ -1,29 +1,34 @@
-/** Compliant creator bounty categories (no paid engagement on third-party posts). */
+/** Web3 / meme-token creator bounty categories (original work only). */
 export const BOUNTY_CATEGORIES = [
-  "original_thread_or_article",
-  "creative_media",
-  "product_testing_feedback",
-  "research_and_translation",
-  "community_content",
+  "meme_pack",
+  "lore_alpha",
+  "short_video",
+  "beta_test",
+  "custom_task",
 ] as const;
 
 export type BountyCategory = (typeof BOUNTY_CATEGORIES)[number];
 
+/** Short labels for UI (cards, selects, history). */
 export const BOUNTY_CATEGORY_LABELS: Record<BountyCategory, string> = {
-  original_thread_or_article: "Original thread or article",
-  creative_media: "Creative media (graphic, video, meme)",
-  product_testing_feedback: "Product testing & feedback (in-app)",
-  research_and_translation: "Research or translation",
-  community_content: "Community tutorial or guide",
+  meme_pack: "Memes & stickers",
+  lore_alpha: "Lore & alpha",
+  short_video: "Short video",
+  beta_test: "Beta testnet",
+  custom_task: "Custom task",
 };
 
 export function isBountyCategory(value: string): value is BountyCategory {
   return (BOUNTY_CATEGORIES as readonly string[]).includes(value);
 }
 
-/** Categories that may optionally include a voluntary public X post link as proof. */
+/** May attach a voluntary public X status URL as proof. */
 export const CATEGORIES_MAY_USE_X_POST: ReadonlySet<BountyCategory> = new Set([
-  "original_thread_or_article",
-  "creative_media",
-  "community_content",
+  "meme_pack",
+  "lore_alpha",
+  "short_video",
+  "custom_task",
 ]);
+
+/** Deliverable can be text-only (no https URL required). */
+export const CATEGORIES_URL_OPTIONAL: ReadonlySet<BountyCategory> = new Set(["beta_test", "custom_task"]);

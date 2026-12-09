@@ -2,7 +2,7 @@ import { asUsdc } from "../config.js";
 import { BOUNTY_CATEGORY_LABELS, type BountyCategory } from "./bountyCategories.js";
 
 export const PUBLIC_CAMPAIGN_COLUMNS =
-  "id, status, project_name, project_handle, brief, project_brief, deliverable_requirements, requires_x_post, disclosure_required, min_followers, base_rates, remaining_budget_usdc, total_budget_usdc, ends_at, created_at";
+  "id, status, project_name, project_handle, project_brief, deliverable_requirements, requires_x_post, disclosure_required, min_followers, base_rates, remaining_budget_usdc, total_budget_usdc, ends_at, created_at";
 
 export type CampaignBrowseRow = Record<string, unknown>;
 
@@ -20,8 +20,8 @@ export function mapPublicCampaign(row: CampaignBrowseRow) {
     status: row.status,
     projectName: row.project_name ?? null,
     projectHandle: row.project_handle ?? null,
-    projectBrief: row.project_brief ?? row.brief ?? "",
-    deliverableRequirements: row.deliverable_requirements ?? row.brief ?? "",
+    projectBrief: row.project_brief ?? "",
+    deliverableRequirements: row.deliverable_requirements ?? "",
     requiresXPost: row.requires_x_post === true,
     disclosureRequired: row.disclosure_required !== false,
     minFollowers: Number(row.min_followers ?? 0),

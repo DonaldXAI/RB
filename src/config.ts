@@ -24,8 +24,8 @@ const EnvSchema = z.object({
   ESCROW_WALLET_ADDRESS: z.string().min(32),
   REVENUE_WALLET_ADDRESS: z.string().min(32),
   USDC_MINT_ADDRESS: z.string().min(32).default(MAINNET_USDC_MINT),
-  /** Official X API v2 app-only bearer (developer.x.com). Required for eligibility profile/timeline reads. */
-  X_API_BEARER_TOKEN: z.string().min(10),
+  /** Official X API v2 app-only bearer (developer.x.com). Required for eligibility; optional at boot so deploy is not blocked. */
+  X_API_BEARER_TOKEN: z.string().min(10).optional(),
   OFFICIAL_X_USERNAME: z.string().min(1),
   OPENAI_API_KEY: z.string().min(1),
   TELEGRAM_BOT_TOKEN: z.string().min(1),
@@ -86,6 +86,11 @@ function loadConfig() {
 
   if (process.env.NODE_ENV === "production" && !data.ADMIN_TELEGRAM_CHAT_ID) {
     console.warn("[config] ADMIN_TELEGRAM_CHAT_ID is unset; escrow underfunding will only appear in logs");
+  }
+  if (!data.X_API_BEARER_TOKEN?.trim()) {
+    console.warn(
+      "[config] X_API_BEARER_TOKEN is unset; eligibility and official tweet reads return 503 until you set it on Render",
+    );
   }
 
   const rhiveMintRaw = data.RHIVE_MINT_ADDRESS?.trim();
