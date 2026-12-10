@@ -229,7 +229,11 @@ async function checkEscrowSolvency(): Promise<void> {
     });
     if (!response.ok) console.error(`[cron] solvency alert failed: HTTP ${response.status}`);
   } catch (error) {
-    console.error("[cron] solvency check failed", error);
+    const hint =
+      error instanceof Error && /403|Helius RPC/i.test(error.message)
+        ? " (API still works; fix HELIUS_API_KEY on Render — https://dashboard.helius.dev → API Keys → mainnet)"
+        : "";
+    console.error(`[cron] solvency check failed${hint}`, error);
   }
 }
 

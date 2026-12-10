@@ -233,7 +233,9 @@ Types: `bounty_verified`, `campaign_activated`, `payout_paid` (no private user i
 
 ### Referrals (signed in)
 
-`GET /api/referrals/me` — `{ ok, referralUserId, referredUserCount, founderDepositBonusRate, creatorFirstVestBonusUsdc, howItWorks }`.
+`GET /api/referrals/me` — `{ ok, referralUserId, referralCode, referralLink, referredUserCount, founderDepositBonusRate, creatorFirstVestBonusUsdc, howItWorks }` (aliases: `code`, `link`, `referredCount`).
+
+`POST /api/referrals/attach` — body `{ "referralCode" | "referrerUserId" | "ref": "<uuid>" }` once per profile if `?ref=` on signup.
 
 ### Creator rules acceptance (signed in)
 
