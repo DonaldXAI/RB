@@ -20,7 +20,7 @@ as $$
   from public.ad_banner_bookings b
   where b.starts_on = p_start_date
     and (
-      b.status in ('active', 'queued')
+      b.status in ('active', 'queued', 'scheduled')
       or (b.status = 'reserved' and b.expires_at is not null and b.expires_at > now())
     );
 $$;
@@ -149,7 +149,7 @@ begin
   where b.starts_on = booking.starts_on
     and b.id <> booking.id
     and (
-      b.status in ('active', 'queued')
+      b.status in ('active', 'queued', 'scheduled')
       or (b.status = 'reserved' and b.expires_at is not null and b.expires_at > now())
     );
   if day_count >= 3 then
@@ -164,7 +164,7 @@ begin
   select count(*) into active_count from public.ad_banner_bookings where status = 'active';
 
   if slot_start > now() then
-    new_status := 'queued';
+    new_status := 'scheduled';
   elsif active_count < 3 then
     new_status := 'active';
   else

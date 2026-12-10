@@ -162,7 +162,7 @@ async function rotateAdBanners(): Promise<{ completed: number; promoted: number 
     const next = await supabase
       .from("ad_banner_bookings")
       .select("id")
-      .eq("status", "queued")
+      .in("status", ["queued", "scheduled"])
       .lte("starts_at", now)
       .order("starts_at", { ascending: true })
       .limit(1)
@@ -174,7 +174,7 @@ async function rotateAdBanners(): Promise<{ completed: number; promoted: number 
       .from("ad_banner_bookings")
       .update({ status: "active" })
       .eq("id", next.data.id)
-      .eq("status", "queued")
+      .in("status", ["queued", "scheduled"])
       .select("id");
     if (move.error) throw new Error(move.error.message);
     if (move.data?.length) {

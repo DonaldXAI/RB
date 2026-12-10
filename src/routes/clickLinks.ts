@@ -14,7 +14,7 @@ async function recordClick(id: string): Promise<{ targetUrl: string; clicks: num
     .maybeSingle();
   if (row.error) throwDb(row.error, "load ad for click");
   if (!row.data) throw new HttpError(404, "Ad not found");
-  if (row.data.status !== "active" && row.data.status !== "queued") {
+  if (row.data.status !== "active" && row.data.status !== "queued" && row.data.status !== "scheduled") {
     throw new HttpError(404, "Ad link is not active");
   }
   if (!row.data.target_url) throw new HttpError(404, "Ad has no target URL");

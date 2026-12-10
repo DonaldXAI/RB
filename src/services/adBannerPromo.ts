@@ -162,7 +162,7 @@ export async function afterAdBannerBooked(bookingId: string, status: string): Pr
     await runAdBannerGoLivePromos(bookingId);
     return;
   }
-  if (status === "queued") {
+  if (status === "queued" || status === "scheduled") {
     const row = await supabase
       .from("ad_banner_bookings")
       .select("id, headline, target_url, addons, addon_fulfillment, status")

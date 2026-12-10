@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import {
   AD_DURATION_HOURS,
@@ -17,8 +17,12 @@ import {
 import {
   adAddonCatalogList,
   adAddonsSubtotalUsdc,
+  AD_BANNER_BOOKING_STATUSES,
   addonQuoteLines,
+  enrichAdBookingRow,
   initialAddonFulfillment,
+  maxAdAddonsUsdc,
+  maxAdListTotalUsdc,
   parseAdAddonIds,
 } from "../lib/adAddons.js";
 import { padAdSections } from "../lib/adSlots.js";
@@ -97,44 +101,8 @@ async function adBookingQuote(userId: string, addonIds: ReturnType<typeof parseA
   };
 }
 
-router.get("/addons", (_req, res) => {
-  res.json({
-    ok: true,
-    baseBannerUsdc: AD_PRICE_USDC,
-    durationHours: AD_DURATION_HOURS,
-    addons: adAddonCatalogList(),
-    note: "Gold $RHIVE perks discount the base banner only, not add-ons. Pin add-ons are toggles under each spotlight (+$50 Telegram, +$100 X).",
-  });
-});
-
-router.get("/availability", async (_req, res, next) => {
-  try {
-    const window = adScheduleWindowUtc();
-    const rows = await loadAdScheduleRows();
-    const days = [];
-    for (let i = 0; i < AD_SCHEDULE_DAYS; i += 1) {
-      const date = addUtcDays(window.today, i);
-      const booked = countBookingsForDay(rows, date);
-      days.push(toAdDayAvailability(date, booked));
-    }
-    const summary = buildAdAvailability(days, window.today);
-    res.json({
-      ok: true,
-      timezone: "UTC",
-      today: window.today,
-      lastDate: window.lastDate,
-      maxDaysAhead: AD_SCHEDULE_DAYS,
-      startsPerDay: AD_STARTS_PER_DAY,
-      bannerStartsAtUtc: "00:00",
-      holdMinutes: 15,
-      ...summary,
-    });
-  } catch (error) {
-    next(error);
-  }
-});
-
-router.get("/slots", async (_req, res, next) => {
+/** Homepage strip + slot grid (same payload). Prefer GET /api/ads/slots; /addons/slots is an alias for Lovable. */
+async function respondAdSlots(_req: Request, res: Response, next: NextFunction) {
   try {
     const active = await supabase
       .from("ad_banner_bookings")
@@ -175,7 +143,53 @@ router.get("/slots", async (_req, res, next) => {
   } catch (error) {
     next(error);
   }
+}
+
+router.get("/addons/slots", respondAdSlots);
+
+router.get("/addons", (_req, res) => {
+  res.json({
+    ok: true,
+    baseBannerUsdc: AD_PRICE_USDC,
+    maxAddonsUsdc: maxAdAddonsUsdc(),
+    maxListTotalUsdc: maxAdListTotalUsdc(),
+    durationHours: AD_DURATION_HOURS,
+    addons: adAddonCatalogList(),
+    bookingStatuses: AD_BANNER_BOOKING_STATUSES,
+    note: "Gold $RHIVE perks discount the base banner only, not add-ons. Pin add-ons are toggles under each spotlight (+$50 Telegram, +$100 X).",
+    clientValidation:
+      "Do not hardcode max totals in the frontend. Use totalUsdc from POST /api/ads/reserve (or book) as the exact USDC to pay.",
+  });
 });
+
+router.get("/availability", async (_req, res, next) => {
+  try {
+    const window = adScheduleWindowUtc();
+    const rows = await loadAdScheduleRows();
+    const days = [];
+    for (let i = 0; i < AD_SCHEDULE_DAYS; i += 1) {
+      const date = addUtcDays(window.today, i);
+      const booked = countBookingsForDay(rows, date);
+      days.push(toAdDayAvailability(date, booked));
+    }
+    const summary = buildAdAvailability(days, window.today);
+    res.json({
+      ok: true,
+      timezone: "UTC",
+      today: window.today,
+      lastDate: window.lastDate,
+      maxDaysAhead: AD_SCHEDULE_DAYS,
+      startsPerDay: AD_STARTS_PER_DAY,
+      bannerStartsAtUtc: "00:00",
+      holdMinutes: 15,
+      ...summary,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/slots", respondAdSlots);
 
 router.get("/my-ads", requireUser, async (req, res, next) => {
   try {
@@ -186,7 +200,8 @@ router.get("/my-ads", requireUser, async (req, res, next) => {
       .eq("user_id", user.id)
       .order("created_at", { ascending: false });
     if (rows.error) throwDb(rows.error, "load my ads");
-    res.json({ ok: true, ads: rows.data ?? [] });
+    const ads = (rows.data ?? []).map((row) => enrichAdBookingRow(row as unknown as AdRow));
+    res.json({ ok: true, ads, bookingStatuses: AD_BANNER_BOOKING_STATUSES });
   } catch (error) {
     next(error);
   }
@@ -348,16 +363,18 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
       .maybeSingle();
     if (row.error) throwDb(row.error, "load ad booking");
 
-    const booking = row.data as { status?: string; id?: string } | null;
-    if (booking?.id && booking.status) {
-      void afterAdBannerBooked(booking.id, booking.status).catch((error) =>
+    const bookingRow = row.data ? enrichAdBookingRow(row.data as unknown as AdRow) : null;
+    if (bookingRow?.id && bookingRow.status) {
+      void afterAdBannerBooked(String(bookingRow.id), String(bookingRow.status)).catch((error) =>
         console.error("[ads] add-on promos failed", error),
       );
     }
 
     res.status(201).json({
       ok: true,
-      booking: row.data,
+      booking: bookingRow,
+      bookingStatuses: AD_BANNER_BOOKING_STATUSES,
+      uiPhase: bookingRow?.uiPhase ?? "unknown",
       startDate,
       startsAtUtc: midnightUtcIso(startDate),
       bannerUsdc: quote.bannerUsdc,

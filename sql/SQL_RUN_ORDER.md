@@ -15,6 +15,7 @@ Run each script in the **SQL Editor** (one paste per file). Paths are under `rai
 6. `sql/ad_banner_three_visible.sql`  
 6b. `sql/ad_banner_addons.sql` — banner reach add-ons (Telegram / X)  
 6c. `sql/ad_banner_scheduling.sql` — UTC day picker (3 starts/day, 7-day window)  
+6d. `sql/ad_banner_scheduled_status.sql` — `scheduled` status for future paid banners  
 7. `sql/campaign_telegram_broadcasts.sql`  
 8. `sql/rhive_buyback_receipts.sql`  
 9. `sql/bounty_compliance_overhaul.sql` — bounty model + submission types + payout RPCs (no social gates)  

@@ -36,7 +36,8 @@
 | `GET /api/ads/slots` | Public: 6 slots — `slotMeta[]` (`Space 01`–`06`, `section: visible \| queue`, `state: available \| booked`) |
 | `POST /api/ads/reserve` | Auth: 15‑min hold |
 | `GET /api/ads/availability` | Public **7-day UTC** calendar: `days[]` with `startsRemaining` (max **3**/day), `todayFull`, `message` |
-| `GET /api/ads/addons` | Public add-ons: TG spotlight **$85**, X spotlight **$100**, pin toggles **+$50** / **+$100** (`toggleUnder` parent id) |
+| `GET /api/ads/addons` | Public add-ons + **`maxListTotalUsdc`** (435 list max) — **do not hardcode** client caps; pay **`totalUsdc`** from reserve/book |
+| **Statuses** | API: `reserved` (15m hold), **`scheduled`** (paid, future start), `queued` (paid, waiting for a visible slot), `active`, `completed`… — **`booked` is not stored**; use `reserved` or `uiPhase` on `GET /api/ads/my-ads` |
 | `POST /api/ads/reserve` | Auth: `{ startDate: "YYYY-MM-DD", addons?: string[] }` — **15 min** hold; `totalUsdc` |
 | `POST /api/ads/book` | Auth: same `startDate` + creative + `txSignature` — banner runs **24h from midnight UTC** on that day |
 | `POST /api/ads/:id/impression` | Count view (visible ads only in UI) |

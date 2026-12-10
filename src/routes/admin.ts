@@ -399,7 +399,7 @@ router.get("/ads/fulfillment", async (_req, res, next) => {
     const rows = await supabase
       .from("ad_banner_bookings")
       .select("id, headline, target_url, status, starts_at, ends_at, addons, addon_fulfillment, created_at")
-      .in("status", ["active", "queued"])
+      .in("status", ["active", "queued", "scheduled"])
       .not("addons", "eq", "[]")
       .order("created_at", { ascending: false })
       .limit(50);

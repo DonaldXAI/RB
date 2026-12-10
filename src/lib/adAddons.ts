@@ -1,4 +1,4 @@
-import { HttpError } from "../config.js";
+import { AD_PRICE_USDC, HttpError } from "../config.js";
 
 /** Paid reach add-ons bundled with homepage banner bookings (USDC). */
 export const AD_ADDON_IDS = [
@@ -103,4 +103,53 @@ export function addonQuoteLines(ids: AdAddonId[]): Array<{ id: AdAddonId; label:
     label: AD_ADDON_CATALOG[id].label,
     priceUsdc: AD_ADDON_CATALOG[id].priceUsdc,
   }));
+}
+
+/** Sum of every add-on if all selected (85+50+100+100 = 335 at current catalog). */
+export function maxAdAddonsUsdc(): number {
+  return adAddonsSubtotalUsdc([...AD_ADDON_IDS]);
+}
+
+export function maxAdListTotalUsdc(): number {
+  return AD_PRICE_USDC + maxAdAddonsUsdc();
+}
+
+/** API status values for paid / pipeline banner rows (not slot grid meta). */
+export const AD_BANNER_BOOKING_STATUSES = [
+  "reserved",
+  "scheduled",
+  "queued",
+  "active",
+  "completed",
+  "expired",
+  "refunded",
+] as const;
+
+export type AdBannerBookingStatus = (typeof AD_BANNER_BOOKING_STATUSES)[number];
+
+/** UI helper: `booked` is not stored — use reserved (unpaid hold) or scheduled/queued/active (paid). */
+export function adBannerUiPhase(
+  status: string,
+  startsAtIso?: string | null,
+): "holding" | "scheduled" | "queued" | "live" | "ended" | "unknown" {
+  const normalized = status.trim().toLowerCase();
+  if (!AD_BANNER_BOOKING_STATUSES.includes(normalized as AdBannerBookingStatus)) return "unknown";
+  if (normalized === "reserved") return "holding";
+  if (normalized === "active") return "live";
+  if (normalized === "completed" || normalized === "expired" || normalized === "refunded") return "ended";
+  if (normalized === "scheduled") return "scheduled";
+  if (normalized === "queued") {
+    if (startsAtIso) {
+      const start = Date.parse(startsAtIso);
+      if (Number.isFinite(start) && start > Date.now()) return "scheduled";
+    }
+    return "queued";
+  }
+  return "unknown";
+}
+
+export function enrichAdBookingRow<T extends Record<string, unknown>>(row: T): T & { uiPhase: ReturnType<typeof adBannerUiPhase> } {
+  const status = String(row.status ?? "");
+  const startsAt = typeof row.starts_at === "string" ? row.starts_at : null;
+  return { ...row, uiPhase: adBannerUiPhase(status, startsAt) };
 }

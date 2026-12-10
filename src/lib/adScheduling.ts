@@ -63,7 +63,7 @@ type BookingDayRow = {
 export function countBookingsForDay(rows: BookingDayRow[], date: string, nowMs = Date.now()): number {
   return rows.filter((row) => {
     if (row.starts_on !== date) return false;
-    if (row.status === "active" || row.status === "queued") return true;
+    if (row.status === "active" || row.status === "queued" || row.status === "scheduled") return true;
     if (row.status === "reserved") {
       if (!row.expires_at) return false;
       return Date.parse(row.expires_at) > nowMs;
