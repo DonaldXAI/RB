@@ -233,9 +233,11 @@ Types: `bounty_verified`, `campaign_activated`, `payout_paid` (no private user i
 
 ### Referrals (signed in)
 
-`GET /api/referrals/me` — `{ ok, referralUserId, referralCode, referralLink, referredUserCount, founderDepositBonusRate, creatorFirstVestBonusUsdc, howItWorks }` (aliases: `code`, `link`, `referredCount`).
+`GET /api/referrals/me` — assigns a permanent **short** `referralCode` (8 chars) on first call; `{ ok, referralUserId, referralCode, referralLink, … }` (`referralLink` uses short code, not UUID).
 
-`POST /api/referrals/attach` — body `{ "referralCode" | "referrerUserId" | "ref": "<uuid>" }` once per profile if `?ref=` on signup.
+`GET /api/referrals/resolve?ref=` — public; `ref` = short code **or** legacy user UUID → `{ ok, valid, referrerUserId }`.
+
+`POST /api/referrals/attach` — body `{ "ref" | "referralCode" | "referrerUserId" }` where `ref`/code is **short code or UUID**; once per profile after signup.
 
 ### Creator rules acceptance (signed in)
 

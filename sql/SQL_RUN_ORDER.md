@@ -11,6 +11,7 @@ Run each script in the **SQL Editor** (one paste per file). Paths are under `rai
 3. `sql/profiles_eligibility_badge.sql`  
 4. `sql/fix_profiles_trigger_service_role.sql`  
 5. `sql/profiles_rhive_tier.sql`  
+5b. `sql/profiles_referral_code.sql` — short `?ref=` codes (`referral_code` on profiles)  
 6. `sql/ad_banner_three_visible.sql`  
 7. `sql/campaign_telegram_broadcasts.sql`  
 8. `sql/rhive_buyback_receipts.sql`  

@@ -9,10 +9,10 @@ import {
   supabase,
   throwDb,
 } from "../config.js";
+import { ensureProfileReferralCode, resolveReferrerUserId } from "../lib/referralCode.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 
 const router = Router();
-router.use(requireUser);
 
 function referralShareOrigin(): string {
   const origin = config.FRONTEND_ORIGIN.replace(/\/$/, "");
@@ -24,22 +24,25 @@ function buildReferralLink(code: string): string {
   return `${referralShareOrigin()}/?ref=${encodeURIComponent(code)}`;
 }
 
-router.get("/me", async (req, res, next) => {
+const refToken = z.string().trim().min(1).max(64);
+
+router.get("/me", requireUser, async (req, res, next) => {
   try {
     const user = currentUser(req);
+    const referralCode = await ensureProfileReferralCode(user.id);
+    const referralLink = buildReferralLink(referralCode);
+
     const referred = await supabase
       .from("profiles")
       .select("id", { count: "exact", head: true })
       .eq("referred_by", user.id);
     if (referred.error) throwDb(referred.error, "count referrals");
 
-    const referralCode = user.id;
-    const referralLink = buildReferralLink(referralCode);
     const referredUserCount = referred.count ?? 0;
 
     res.json({
       ok: true,
-      referralUserId: referralCode,
+      referralUserId: user.id,
       referralCode,
       code: referralCode,
       referralLink,
@@ -61,22 +64,36 @@ router.get("/me", async (req, res, next) => {
   }
 });
 
+/** Public: check that ?ref= resolves (short code or legacy UUID). */
+router.get("/resolve", async (req, res, next) => {
+  try {
+    const ref = refToken.parse(String(req.query.ref ?? ""));
+    const referrerUserId = await resolveReferrerUserId(ref);
+    res.json({ ok: true, valid: true, referrerUserId, referralCode: ref });
+  } catch (error) {
+    next(error);
+  }
+});
+
 /** Attach referrer once at signup if `?ref=` was present (profile.referred_by). */
-router.post("/attach", async (req, res, next) => {
+router.post("/attach", requireUser, async (req, res, next) => {
   try {
     const user = currentUser(req);
     const body = parseBody(
       z
         .object({
           referrerUserId: z.string().uuid().optional(),
-          referralCode: z.string().uuid().optional(),
-          ref: z.string().uuid().optional(),
+          referralCode: refToken.optional(),
+          ref: refToken.optional(),
         })
         .strict(),
       req.body ?? {},
     );
-    const referrerId = body.referrerUserId ?? body.referralCode ?? body.ref;
-    if (!referrerId) throw new HttpError(400, "referrerUserId or referralCode is required");
+
+    const rawRef = body.referrerUserId ?? body.referralCode ?? body.ref;
+    if (!rawRef) throw new HttpError(400, "referrerUserId, referralCode, or ref is required");
+
+    const referrerId = await resolveReferrerUserId(rawRef);
     if (referrerId === user.id) throw new HttpError(400, "You cannot refer yourself");
 
     const profile = await supabase
@@ -90,10 +107,6 @@ router.post("/attach", async (req, res, next) => {
       res.json({ ok: true, attached: false, reason: "already_set", referredBy: profile.data.referred_by });
       return;
     }
-
-    const referrer = await supabase.from("profiles").select("id").eq("id", referrerId).maybeSingle();
-    if (referrer.error) throwDb(referrer.error, "load referrer");
-    if (!referrer.data) throw new HttpError(404, "Referrer not found");
 
     const updated = await supabase
       .from("profiles")
