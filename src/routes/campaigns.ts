@@ -15,6 +15,7 @@ import {
   throwDb,
 } from "../config.js";
 import type { BountyCategory } from "../lib/bountyCategories.js";
+import { buildCampaignDepositInstructions } from "../lib/campaignDeposit.js";
 import { mapPublicCampaign, PUBLIC_CAMPAIGN_COLUMNS } from "../lib/campaignPublic.js";
 import { validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
@@ -460,6 +461,25 @@ router.delete("/drafts/:draftId", async (req, res, next) => {
     if (removed.error) throwDb(removed.error, "delete campaign draft");
     if (!removed.data) throw new HttpError(404, "Draft not found");
     res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Founder: recover USDC payment instructions after leaving checkout (awaiting_deposit). */
+router.get("/:campaignId/deposit", async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const campaignId = parseParams(CampaignId, req.params.campaignId);
+    const campaign = await ownedCampaign(user.id, campaignId);
+    const founderCtx = await getRhivePerksContext(user.id);
+    const founderTier: RhiveTier = founderCtx.activeTier ?? "starter";
+    const instructions = buildCampaignDepositInstructions(campaign, founderTier);
+    res.json({
+      ok: true,
+      ...instructions,
+      campaign: mapPublicCampaign(campaign as unknown as Record<string, unknown>),
+    });
   } catch (error) {
     next(error);
   }

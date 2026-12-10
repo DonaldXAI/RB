@@ -49,6 +49,8 @@ Run **once**, in order (skip any you know you already applied):
 | 5 | `sql/ad_banner_three_visible.sql` |
 | 5b | `sql/ad_banner_addons.sql` |
 | 5c | `sql/ad_banner_scheduling.sql` |
+| 5d | `sql/ad_banner_scheduled_status.sql` |
+| 5e | `sql/ad_banner_rls_fixup.sql` — if Lovable left public read/insert policies or Security Advisor flags ad RPCs |
 | 6 | `sql/campaign_telegram_broadcasts.sql` |
 | 7 | `sql/rhive_buyback_receipts.sql` |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |

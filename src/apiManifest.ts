@@ -39,6 +39,7 @@ export const ROUTE_MANIFEST = [
   "GET /api/referrals/me",
   "GET /api/referrals/resolve",
   "POST /api/referrals/attach",
+  "GET /api/campaigns/:campaignId/deposit",
   "GET /api/campaigns/:campaignId",
   "GET /api/founders/flags",
   "GET /api/founders/performance",

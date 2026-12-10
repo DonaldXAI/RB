@@ -2,7 +2,10 @@ import { Router } from "express";
 import { z } from "zod";
 import { asUsdc, config, HttpError, parseParams, supabase, throwDb } from "../config.js";
 import { BOUNTY_CATEGORIES, BOUNTY_CATEGORY_LABELS, type BountyCategory } from "../lib/bountyCategories.js";
+import { buildCampaignDepositInstructions } from "../lib/campaignDeposit.js";
+import type { RhiveTier } from "../lib/rhiveTier.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
+import { getRhivePerksContext } from "../services/rhiveProfile.js";
 
 function mapBountyRates(baseRates: Record<string, unknown> | null | undefined): Partial<Record<BountyCategory, number>> {
   const raw = baseRates ?? {};
@@ -88,9 +91,14 @@ router.get("/performance", async (req, res, next) => {
       ? parseParams(CampaignId, String(req.query.campaignId))
       : null;
 
+    const founderCtx = await getRhivePerksContext(user.id);
+    const founderTier: RhiveTier = founderCtx.activeTier ?? "starter";
+
     const campaignsQuery = supabase
     .from("campaigns")
-    .select("id, project_name, status, total_budget_usdc, remaining_budget_usdc, base_rates, ends_at, created_at")
+    .select(
+      "id, project_name, status, total_budget_usdc, remaining_budget_usdc, base_rates, ends_at, created_at, boost_fee_usdc, bundle_boost_fee_usdc",
+    )
     .eq("founder_id", user.id);
     if (campaignId) campaignsQuery.eq("id", campaignId);
 
@@ -122,6 +130,21 @@ router.get("/performance", async (req, res, next) => {
       label: BOUNTY_CATEGORY_LABELS[id as BountyCategory],
       usdcPerApproval: asUsdc(usdc),
     }));
+      const status = String(camp.status ?? "");
+      const depositInstructions =
+        status === "awaiting_deposit" || status === "pending_admin_review"
+          ? buildCampaignDepositInstructions(
+              {
+                id: camp.id as string,
+                status,
+                total_budget_usdc: camp.total_budget_usdc,
+                boost_fee_usdc: camp.boost_fee_usdc,
+                bundle_boost_fee_usdc: camp.bundle_boost_fee_usdc,
+              },
+              founderTier,
+            )
+          : null;
+
       return {
         campaignId: camp.id,
         projectName: camp.project_name ?? null,
@@ -140,6 +163,7 @@ router.get("/performance", async (req, res, next) => {
         submissionsVerified: verified.length,
         submissionsRejected: rejected.length,
         conversionRate: subs.length ? Math.round((verified.length / subs.length) * 1000) / 10 : 0,
+        depositInstructions,
       };
     });
 
