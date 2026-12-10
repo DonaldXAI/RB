@@ -119,7 +119,7 @@ If `totalBudgetUsdc` ≥ `CAMPAIGN_ADMIN_REVIEW_MIN_USDC` (default 500): `status
 
 Admin: `GET /api/admin/campaigns?status=pending_admin_review` → `POST /api/admin/campaigns/compliance-review` `{ "campaignId", "decision": "approve" | "reject", "reason" }` (reason required on reject). Approve re-runs compliance scan.
 
-**Unpaid checkout recovery:** `GET /api/campaigns/:campaignId/deposit` (auth, founder-owned) — wallets, USDC amounts, `payment.singleTransaction` / `splitTransactions`. Also on `GET /api/founders/performance` as `depositInstructions` when `awaiting_deposit` or `pending_admin_review`. Call on every deposit page load; do not rely only on `POST /launch` response.
+**Unpaid checkout recovery:** `GET /api/campaigns/:campaignId/deposit` (auth, founder-owned). Response includes **`depositInstructions`** (preferred) and the **same fields at the top level** (`escrowWallet`, `revenueWallet`, `usdcMint`, `deposit`, `payment`, `canDeposit`, …). `usdcMint` is always set (mainnet USDC). When `canDeposit` and `deposit.revenueUsdc > 0`, `payment.singleTransaction` and `payment.splitTransactions` are both true. Also on `GET /api/founders/performance` per-row `depositInstructions`. Load on every deposit page; do not rely only on `POST /launch`.
 
 Then `POST /api/campaigns/verify-deposit` (only when `awaiting_deposit`).
 

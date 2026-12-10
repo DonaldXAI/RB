@@ -474,10 +474,13 @@ router.get("/:campaignId/deposit", async (req, res, next) => {
     const campaign = await ownedCampaign(user.id, campaignId);
     const founderCtx = await getRhivePerksContext(user.id);
     const founderTier: RhiveTier = founderCtx.activeTier ?? "starter";
-    const instructions = buildCampaignDepositInstructions(campaign, founderTier);
+    const depositInstructions = buildCampaignDepositInstructions(campaign, founderTier);
     res.json({
       ok: true,
-      ...instructions,
+      /** Preferred — same shape as founders/performance `depositInstructions`. */
+      depositInstructions,
+      /** Flat alias for older clients (same fields as depositInstructions). */
+      ...depositInstructions,
       campaign: mapPublicCampaign(campaign as unknown as Record<string, unknown>),
     });
   } catch (error) {
