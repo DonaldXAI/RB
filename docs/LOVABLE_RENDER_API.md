@@ -119,7 +119,9 @@ If `totalBudgetUsdc` ≥ `CAMPAIGN_ADMIN_REVIEW_MIN_USDC` (default 500): `status
 
 Admin: `GET /api/admin/campaigns?status=pending_admin_review` → `POST /api/admin/campaigns/compliance-review` `{ "campaignId", "decision": "approve" | "reject", "reason" }` (reason required on reject). Approve re-runs compliance scan.
 
-**Unpaid checkout recovery:** `GET /api/campaigns/:campaignId/deposit` (auth, founder-owned). Response includes **`depositInstructions`** (preferred) and the **same fields at the top level** (`escrowWallet`, `revenueWallet`, `usdcMint`, `deposit`, `payment`, `canDeposit`, …). `usdcMint` is always set (mainnet USDC). When `canDeposit` and `deposit.revenueUsdc > 0`, `payment.singleTransaction` and `payment.splitTransactions` are both true. Also on `GET /api/founders/performance` per-row `depositInstructions`. Load on every deposit page; do not rely only on `POST /launch`.
+**Unpaid checkout recovery:** `GET /api/campaigns/:campaignId/deposit` (auth, founder-owned). Response includes **`depositInstructions`** (preferred) and the **same fields at the top level** (`escrowWallet`, `revenueWallet`, `usdcMint`, `deposit`, `payment`, `verify`, `canDeposit`, …). `usdcMint` is always set (mainnet USDC). When `canDeposit` and `deposit.revenueUsdc > 0`, `payment.singleTransaction` and `payment.splitTransactions` are both true — **default verify UI is still single signature** (`verify.defaultMode: "single_signature"`; omit `revenue_tx_hash` when one tx paid both legs). Also on `GET /api/founders/performance` per-row `depositInstructions`. Load on every deposit page; do not rely only on `POST /launch`.
+
+**Stuck after pay / failed verify:** `GET /api/campaigns/:campaignId/deposit/tx-check?signature=<deposit_tx_hash>` returns `coversEscrow`, `coversRevenue`, `verifyMode`, and `suggestedVerify` without changing server state. If `finalized: false`, poll again (tx not indexed yet). On `verify-deposit` **400**, body includes `{ error, recovery }` (`stillAwaitingDeposit`, `retryVerifyAllowed`, `hint`, `txCheckPath`). **Do not** keep pay disabled or force two signature fields when `verifyMode` is `single_signature` — re-enable verify and retry.
 
 Then `POST /api/campaigns/verify-deposit` (only when `awaiting_deposit`).
 
@@ -342,6 +344,8 @@ Success:
   "referralBonusUsdc": 0
 }
 ```
+
+Failure (**400**): `{ "error": "…", "recovery": { "stillAwaitingDeposit": true, "retryVerifyAllowed": true, "defaultVerifyMode": "single_signature", "hint": "…", "txCheckPath": "/api/campaigns/<id>/deposit/tx-check?signature=" } }`.
 
 ---
 

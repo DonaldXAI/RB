@@ -95,7 +95,11 @@ app.use((_req, res) => {
 
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (error instanceof HttpError) {
-    if (!res.headersSent) res.status(error.status).json({ error: error.message });
+    if (!res.headersSent) {
+      const body: { error: string; recovery?: unknown } = { error: error.message };
+      if (error.details !== undefined) body.recovery = error.details;
+      res.status(error.status).json(body);
+    }
     return;
   }
   if (error instanceof Error && error.message === "Origin is not allowed") {

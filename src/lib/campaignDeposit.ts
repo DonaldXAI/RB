@@ -1,5 +1,6 @@
 import { asUsdc, config, MAINNET_USDC_MINT, recalculateCampaignDepositFees } from "../config.js";
 import type { RhiveTier } from "./rhiveTier.js";
+import { verifyUsdcCredit } from "../services/helius.js";
 
 export type CampaignDepositAmounts = {
   escrowUsdc: number;
@@ -24,6 +25,15 @@ export type CampaignDepositInstructions = {
     /** Optional second tx hash via revenue_tx_hash on verify. */
     splitTransactions: boolean;
   };
+  verify: {
+    defaultMode: "single_signature" | "split_signatures";
+    modes: Array<{
+      id: "single_signature" | "split_signatures";
+      label: string;
+      depositTxHash: "required";
+      revenueTxHash: "omit" | "required";
+    }>;
+  };
 };
 
 type CampaignDepositRow = {
@@ -47,6 +57,17 @@ export function buildCampaignDepositInstructions(
     revenueWallet: config.REVENUE_WALLET_ADDRESS,
     usdcMint: MAINNET_USDC_MINT,
     payment: { singleTransaction: true, splitTransactions: false },
+    verify: {
+      defaultMode: "single_signature" as const,
+      modes: [
+        {
+          id: "single_signature" as const,
+          label: "One transaction signature (escrow only or escrow + revenue in one tx)",
+          depositTxHash: "required" as const,
+          revenueTxHash: "omit" as const,
+        },
+      ],
+    },
   };
 
   if (status === "pending_admin_review") {
@@ -87,5 +108,105 @@ export function buildCampaignDepositInstructions(
       singleTransaction: true,
       splitTransactions: revenueUsdc > 0,
     },
+    verify: {
+      defaultMode: "single_signature",
+      modes: [
+        {
+          id: "single_signature",
+          label: "One signature — submit only deposit_tx_hash (tx must include escrow and revenue USDC)",
+          depositTxHash: "required",
+          revenueTxHash: "omit",
+        },
+        ...(revenueUsdc > 0
+          ? [
+              {
+                id: "split_signatures" as const,
+                label: "Two signatures — deposit_tx_hash for escrow, revenue_tx_hash for fees",
+                depositTxHash: "required" as const,
+                revenueTxHash: "required" as const,
+              },
+            ]
+          : []),
+      ],
+    },
   };
 }
+
+export async function inspectDepositTransaction(
+  campaign: CampaignDepositRow,
+  founderTier: RhiveTier,
+  signature: string,
+): Promise<DepositTxCheckResult> {
+  const fees = recalculateCampaignDepositFees(campaign, founderTier);
+  const escrowUsdc = asUsdc(fees.escrowUsdc);
+  const revenueUsdc = asUsdc(fees.revenueUsdc);
+
+  const escrowLeg = await verifyUsdcCredit(signature, config.ESCROW_WALLET_ADDRESS, escrowUsdc, true);
+  if (!escrowLeg.verified && escrowLeg.error === "Transaction not found") {
+    return {
+      signature,
+      finalized: false,
+      coversEscrow: false,
+      coversRevenue: false,
+      verifyMode: "incomplete",
+      suggestedVerify: {
+        campaignId: campaign.id,
+        deposit_tx_hash: signature,
+        revenue_tx_hash: null,
+      },
+      message: "Transaction not finalized on-chain yet — wait a few seconds and check again.",
+    };
+  }
+
+  const revenueSameTx =
+    revenueUsdc > 0
+      ? await verifyUsdcCredit(signature, config.REVENUE_WALLET_ADDRESS, revenueUsdc, true)
+      : { verified: true };
+
+  const coversEscrow = escrowLeg.verified;
+  const coversRevenue = revenueUsdc <= 0 || revenueSameTx.verified;
+
+  let verifyMode: DepositTxCheckResult["verifyMode"] = "incomplete";
+  let revenue_tx_hash: string | null = null;
+  let message: string | null = null;
+
+  if (coversEscrow && coversRevenue) {
+    verifyMode = "single_signature";
+    message = "Use verify with only deposit_tx_hash (one signature).";
+  } else if (coversEscrow && revenueUsdc > 0 && !coversRevenue) {
+    verifyMode = "split_signatures";
+    revenue_tx_hash = null;
+    message =
+      "Escrow is funded in this tx. Send a second tx for platform fees to the revenue wallet, then verify with deposit_tx_hash and revenue_tx_hash.";
+  } else if (!coversEscrow) {
+    message = escrowLeg.error ?? "This transaction does not fund escrow with the expected USDC amount.";
+  }
+
+  return {
+    signature,
+    finalized: true,
+    coversEscrow,
+    coversRevenue,
+    verifyMode,
+    suggestedVerify: {
+      campaignId: campaign.id,
+      deposit_tx_hash: signature,
+      revenue_tx_hash,
+    },
+    message,
+  };
+}
+
+export type DepositTxCheckResult = {
+  signature: string;
+  finalized: boolean;
+  coversEscrow: boolean;
+  coversRevenue: boolean;
+  verifyMode: "single_signature" | "split_signatures" | "incomplete";
+  suggestedVerify: {
+    campaignId: string;
+    deposit_tx_hash: string;
+    revenue_tx_hash: string | null;
+  };
+  message: string | null;
+};

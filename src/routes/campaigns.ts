@@ -15,7 +15,7 @@ import {
   throwDb,
 } from "../config.js";
 import type { BountyCategory } from "../lib/bountyCategories.js";
-import { buildCampaignDepositInstructions } from "../lib/campaignDeposit.js";
+import { buildCampaignDepositInstructions, inspectDepositTransaction } from "../lib/campaignDeposit.js";
 import { mapPublicCampaign, PUBLIC_CAMPAIGN_COLUMNS } from "../lib/campaignPublic.js";
 import { validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
@@ -466,6 +466,25 @@ router.delete("/drafts/:draftId", async (req, res, next) => {
   }
 });
 
+/** Preview an on-chain tx before verify (no state change) — use after a failed verify to recover UI. */
+router.get("/:campaignId/deposit/tx-check", async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const campaignId = parseParams(CampaignId, req.params.campaignId);
+    const signature = parseParams(txSignature, String(req.query.signature ?? ""));
+    const campaign = await ownedCampaign(user.id, campaignId);
+    if (campaign.status !== "awaiting_deposit") {
+      throw new HttpError(409, "Campaign is not awaiting a deposit");
+    }
+    const founderCtx = await getRhivePerksContext(user.id);
+    const founderTier: RhiveTier = founderCtx.activeTier ?? "starter";
+    const check = await inspectDepositTransaction(campaign, founderTier, signature);
+    res.json({ ok: true, ...check });
+  } catch (error) {
+    next(error);
+  }
+});
+
 /** Founder: recover USDC payment instructions after leaving checkout (awaiting_deposit). */
 router.get("/:campaignId/deposit", async (req, res, next) => {
   try {
@@ -621,8 +640,31 @@ function parseVerifyDepositBody(body: unknown): {
   };
 }
 
-function depositCheckFailed(reason: string): never {
-  throw new HttpError(400, reason);
+function depositVerifyRecovery(
+  campaign: Campaign,
+  fees: { revenueUsdc: number },
+  body: { depositTxHash: string; revenueTxHash: string | null },
+): Record<string, unknown> {
+  return {
+    campaignId: campaign.id,
+    stillAwaitingDeposit: campaign.status === "awaiting_deposit",
+    defaultVerifyMode: "single_signature",
+    hint:
+      fees.revenueUsdc > 0 && !body.revenueTxHash
+        ? "If you used one wallet transaction for both transfers, submit only deposit_tx_hash."
+        : fees.revenueUsdc > 0
+          ? "Split verify requires two different transaction signatures."
+          : "Submit the escrow funding transaction signature.",
+    txCheckPath: `/api/campaigns/${campaign.id}/deposit/tx-check?signature=`,
+    retryVerifyAllowed: true,
+  };
+}
+
+function depositCheckFailed(
+  reason: string,
+  recovery?: Record<string, unknown>,
+): never {
+  throw new HttpError(400, reason, recovery);
 }
 
 router.post("/verify-deposit", async (req, res, next) => {
@@ -643,7 +685,10 @@ router.post("/verify-deposit", async (req, res, next) => {
     const escrowFees = recalculateCampaignDepositFees(campaign);
 
     if (body.revenueTxHash && body.revenueTxHash === body.depositTxHash) {
-      depositCheckFailed("Deposit and revenue links must be different transactions");
+      depositCheckFailed("Deposit and revenue links must be different transactions", {
+        ...depositVerifyRecovery(campaign, escrowFees, body),
+        hint: "One combined payment: omit revenue_tx_hash and verify with deposit_tx_hash only.",
+      });
     }
 
     await assertSignatureUnused(body.depositTxHash);
@@ -660,9 +705,14 @@ router.post("/verify-deposit", async (req, res, next) => {
         true,
       );
       if (!depositLeg.verified) {
-        depositCheckFailed(depositLeg.error ?? "Escrow transfer could not be verified");
+        depositCheckFailed(
+          depositLeg.error ?? "Escrow transfer could not be verified",
+          depositVerifyRecovery(campaign, fees, body),
+        );
       }
-      if (!depositLeg.senderWallet) depositCheckFailed("Sender wallet could not be determined");
+      if (!depositLeg.senderWallet) {
+        depositCheckFailed("Sender wallet could not be determined", depositVerifyRecovery(campaign, fees, body));
+      }
 
       const founderOptIn = await founderRhivePerksOptIn(user.id);
       const founderTier: RhiveTier = founderOptIn
@@ -670,7 +720,10 @@ router.post("/verify-deposit", async (req, res, next) => {
         : "starter";
       fees = recalculateCampaignDepositFees(campaign, founderTier);
       if (fees.revenueUsdc <= 0) {
-        depositCheckFailed("This campaign does not require a separate revenue transfer");
+        depositCheckFailed(
+          "This campaign does not require a separate revenue transfer",
+          depositVerifyRecovery(campaign, fees, body),
+        );
       }
 
       const revenueLeg = await verifyUsdcCredit(
@@ -680,14 +733,23 @@ router.post("/verify-deposit", async (req, res, next) => {
         true,
       );
       if (!revenueLeg.verified) {
-        depositCheckFailed(revenueLeg.error ?? "Revenue transfer could not be verified");
+        depositCheckFailed(
+          revenueLeg.error ?? "Revenue transfer could not be verified",
+          depositVerifyRecovery(campaign, fees, body),
+        );
       }
 
       if (!revenueLeg.senderWallet) {
-        depositCheckFailed("Sender wallet could not be determined");
+        depositCheckFailed(
+          "Sender wallet could not be determined",
+          depositVerifyRecovery(campaign, fees, body),
+        );
       }
       if (depositLeg.senderWallet !== revenueLeg.senderWallet) {
-        depositCheckFailed("Both transfers must come from the same wallet");
+        depositCheckFailed(
+          "Both transfers must come from the same wallet",
+          depositVerifyRecovery(campaign, fees, body),
+        );
       }
       senderWallet = depositLeg.senderWallet;
     } else {
@@ -698,9 +760,14 @@ router.post("/verify-deposit", async (req, res, next) => {
         true,
       );
       if (!depositLeg.verified) {
-        depositCheckFailed(depositLeg.error ?? "Escrow transfer could not be verified");
+        depositCheckFailed(
+          depositLeg.error ?? "Escrow transfer could not be verified",
+          depositVerifyRecovery(campaign, fees, body),
+        );
       }
-      if (!depositLeg.senderWallet) depositCheckFailed("Sender wallet could not be determined");
+      if (!depositLeg.senderWallet) {
+        depositCheckFailed("Sender wallet could not be determined", depositVerifyRecovery(campaign, fees, body));
+      }
 
       const founderOptIn = await founderRhivePerksOptIn(user.id);
       const founderTier: RhiveTier = founderOptIn
@@ -716,10 +783,19 @@ router.post("/verify-deposit", async (req, res, next) => {
           true,
         );
         if (!revenueLeg.verified) {
-          depositCheckFailed(revenueLeg.error ?? "Revenue transfer could not be verified");
+          depositCheckFailed(
+            revenueLeg.error ?? "Revenue transfer could not be verified",
+            {
+              ...depositVerifyRecovery(campaign, fees, body),
+              hint: "One-tx pay: submit only deposit_tx_hash. If revenue was a separate tx, include revenue_tx_hash.",
+            },
+          );
         }
         if (revenueLeg.senderWallet && revenueLeg.senderWallet !== depositLeg.senderWallet) {
-          depositCheckFailed("Escrow and revenue transfers must share the same sender wallet");
+          depositCheckFailed(
+            "Escrow and revenue transfers must share the same sender wallet",
+            depositVerifyRecovery(campaign, fees, body),
+          );
         }
       }
       senderWallet = depositLeg.senderWallet;
