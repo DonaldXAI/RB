@@ -263,9 +263,10 @@ export function throwDb(error: { message: string; code?: string }, scope: string
     (msg.includes("column") && msg.includes("does not exist")) ||
     msg.includes("could not find the")
   ) {
+    const columnHint = error.message.replace(/\s+/g, " ").slice(0, 160);
     throw new HttpError(
       503,
-      "Database is missing eligibility columns. Run sql/profiles_eligibility_badge.sql in Supabase, then retry.",
+      `Database schema is out of date (${columnHint}). Run pending files in sql/SQL_RUN_ORDER.md — commonly profiles_eligibility_badge.sql, notification_preferences.sql, bounty_compliance_overhaul.sql, campaign_admin_compliance_review.sql.`,
     );
   }
   if (msg === "forbidden" || (msg.includes("forbidden") && !msg.includes("origin"))) {
