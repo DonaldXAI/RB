@@ -157,7 +157,7 @@ function parseLaunchBody(body: unknown) {
   const projectBrief = (raw.projectBrief ?? raw.project_brief ?? raw.brief ?? "").trim();
   const deliverableRequirements = (raw.deliverableRequirements ?? raw.deliverable_requirements ?? "").trim();
   const complianceAcknowledged = raw.complianceAcknowledged === true || raw.compliance_acknowledged === true;
-  const requiresXPost = raw.requiresXPost === true || raw.requires_x_post === true;
+  let requiresXPost = raw.requiresXPost === true || raw.requires_x_post === true;
   const disclosureRequired = raw.disclosureRequired !== false && raw.disclosure_required !== false;
 
   let endsAt = raw.endsAt ?? raw.ends_at;
@@ -181,6 +181,13 @@ function parseLaunchBody(body: unknown) {
     BOUNTY_CATEGORIES.map((cat) => [cat, Number(baseRates[cat] ?? 0)]).filter(([, rate]) => Number(rate) > 0),
   ) as Partial<Record<BountyCategory, number>>;
 
+  const fundedCategoryIds = Object.keys(bountyRates);
+  if (fundedCategoryIds.length === 1 && fundedCategoryIds[0] === "beta_test") {
+    requiresXPost = false;
+  }
+  const minFollowersRaw = raw.minFollowers ?? raw.min_followers ?? 0;
+  const minFollowers = requiresXPost ? minFollowersRaw : 0;
+
   return {
     projectName,
     projectHandle,
@@ -188,7 +195,7 @@ function parseLaunchBody(body: unknown) {
     boostFeeUsdc,
     bundleBoostFeeUsdc: boostFeeUsdc,
     endsAt,
-    minFollowers: raw.minFollowers ?? raw.min_followers ?? 0,
+    minFollowers,
     baseRates: bountyRates,
     projectBrief: projectBrief.slice(0, 8000),
     deliverableRequirements: deliverableRequirements.slice(0, 8000),

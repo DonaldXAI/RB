@@ -18,6 +18,36 @@ export const BOUNTY_CATEGORY_LABELS: Record<BountyCategory, string> = {
   custom_task: "Custom task",
 };
 
+/** Minimum USDC per approval on launch (founder-set rate floor). */
+export const BOUNTY_CATEGORY_MIN_USDC: Record<BountyCategory, number> = {
+  meme_pack: 2,
+  beta_test: 2.5,
+  lore_alpha: 3,
+  short_video: 4,
+  custom_task: 1,
+};
+
+/** Suggested default USDC per approval in launch UI. */
+export const BOUNTY_CATEGORY_DEFAULT_USDC: Record<BountyCategory, number> = {
+  meme_pack: 5,
+  beta_test: 5,
+  lore_alpha: 7,
+  short_video: 8,
+  custom_task: 5,
+};
+
+export function minUsdcForCategory(category: BountyCategory): number {
+  return BOUNTY_CATEGORY_MIN_USDC[category];
+}
+
+export function assertRateMeetsCategoryFloor(category: BountyCategory, rateUsdc: number): void {
+  const min = minUsdcForCategory(category);
+  if (!Number.isFinite(rateUsdc) || rateUsdc < min) {
+    const label = BOUNTY_CATEGORY_LABELS[category];
+    throw new Error(`${label} payout must be at least ${min} USDC per approval`);
+  }
+}
+
 export function isBountyCategory(value: string): value is BountyCategory {
   return (BOUNTY_CATEGORIES as readonly string[]).includes(value);
 }

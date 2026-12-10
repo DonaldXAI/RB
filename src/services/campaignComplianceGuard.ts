@@ -1,7 +1,12 @@
 import { HttpError } from "../config.js";
 import { openai } from "../config.js";
-import type { BountyCategory } from "../lib/bountyCategories.js";
-import { BOUNTY_CATEGORIES } from "../lib/bountyCategories.js";
+import {
+  assertRateMeetsCategoryFloor,
+  BOUNTY_CATEGORIES,
+  BOUNTY_CATEGORY_LABELS,
+  CATEGORIES_MAY_USE_X_POST,
+  type BountyCategory,
+} from "../lib/bountyCategories.js";
 
 export type BountyCampaignDraft = {
   projectName: string;
@@ -91,10 +96,18 @@ function scanText(field: string, text: string, errors: string[]): void {
 }
 
 export function assertBountyRates(bountyRates: Partial<Record<BountyCategory, number>>): void {
-  const hasPositive = BOUNTY_CATEGORIES.some((cat) => {
+  let hasPositive = false;
+  for (const cat of BOUNTY_CATEGORIES) {
     const rate = Number(bountyRates[cat] ?? 0);
-    return Number.isFinite(rate) && rate > 0;
-  });
+    if (!Number.isFinite(rate) || rate <= 0) continue;
+    hasPositive = true;
+    try {
+      assertRateMeetsCategoryFloor(cat, rate);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Rate below category minimum";
+      throw new HttpError(400, message);
+    }
+  }
   if (!hasPositive) {
     throw new HttpError(400, "Set at least one positive payout for a bounty category.");
   }
@@ -148,6 +161,17 @@ export async function validateBountyCampaign(draft: BountyCampaignDraft): Promis
 
   if (draft.requiresXPost && !draft.disclosureRequired) {
     errors.push("When requiresXPost is true, disclosureRequired must be true so creators disclose sponsorship.");
+  }
+
+  if (draft.requiresXPost) {
+    for (const cat of BOUNTY_CATEGORIES) {
+      const rate = Number(draft.bountyRates[cat] ?? 0);
+      if (rate > 0 && !CATEGORIES_MAY_USE_X_POST.has(cat)) {
+        errors.push(
+          `${BOUNTY_CATEGORY_LABELS[cat]} cannot be funded when Require an X post is on. Turn it off or remove that category rate.`,
+        );
+      }
+    }
   }
 
   if (errors.length) {

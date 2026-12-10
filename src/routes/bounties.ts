@@ -12,7 +12,9 @@ import {
   VESTING_HOURS,
 } from "../config.js";
 import {
+  BOUNTY_CATEGORY_DEFAULT_USDC,
   BOUNTY_CATEGORY_LABELS,
+  BOUNTY_CATEGORY_MIN_USDC,
   CATEGORIES_MAY_USE_X_POST,
   CATEGORIES_URL_OPTIONAL,
   isBountyCategory,
@@ -245,6 +247,9 @@ router.get("/categories", (_req, res) => {
       id,
       label: BOUNTY_CATEGORY_LABELS[id],
       mayUseXPost: CATEGORIES_MAY_USE_X_POST.has(id),
+      urlOptional: CATEGORIES_URL_OPTIONAL.has(id),
+      minUsdcPerApproval: BOUNTY_CATEGORY_MIN_USDC[id],
+      defaultUsdcPerApproval: BOUNTY_CATEGORY_DEFAULT_USDC[id],
     })),
   });
 });
