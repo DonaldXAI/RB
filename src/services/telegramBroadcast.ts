@@ -33,11 +33,14 @@ function solscanTxUrl(signature: string): string {
 
 export { solscanTxUrl };
 
-export async function sendTelegramChannelMessage(text: string, options?: SendOptions): Promise<boolean> {
+export async function sendTelegramChannelMessage(
+  text: string,
+  options?: SendOptions,
+): Promise<{ ok: boolean; messageId?: number }> {
   const chatId = config.TELEGRAM_CHANNEL_ID;
   if (!chatId) {
     console.warn("[telegram] TELEGRAM_CHANNEL_ID unset; broadcast skipped");
-    return false;
+    return { ok: false };
   }
 
   const body: Record<string, unknown> = {
@@ -65,11 +68,39 @@ export async function sendTelegramChannelMessage(text: string, options?: SendOpt
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
       console.error(`[telegram] channel send failed HTTP ${response.status} ${detail.slice(0, 300)}`);
+      return { ok: false };
+    }
+    const payload = (await response.json().catch(() => null)) as { result?: { message_id?: number } } | null;
+    const messageId = payload?.result?.message_id;
+    return { ok: true, messageId };
+  } catch (error) {
+    console.error("[telegram] channel send error", error);
+    return { ok: false };
+  }
+}
+
+export async function pinTelegramChannelMessage(messageId: number): Promise<boolean> {
+  const chatId = config.TELEGRAM_CHANNEL_ID;
+  if (!chatId) return false;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${config.TELEGRAM_BOT_TOKEN}/pinChatMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: messageId,
+        disable_notification: true,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      console.error(`[telegram] pin failed HTTP ${response.status} ${detail.slice(0, 300)}`);
       return false;
     }
     return true;
   } catch (error) {
-    console.error("[telegram] channel send error", error);
+    console.error("[telegram] pin error", error);
     return false;
   }
 }

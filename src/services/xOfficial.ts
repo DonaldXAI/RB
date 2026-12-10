@@ -74,8 +74,29 @@ async function xApiGet<T>(url: string): Promise<T> {
   }
   if (!response.ok) {
     const body = await response.text().catch(() => "");
-    console.error("[x-official] http", response.status, body.slice(0, 300));
+    console.error("[x-official] http", response.status, body.slice(0, 500));
     if (response.status === 404) throw new HttpError(400, "X account was not found");
+    if (response.status === 401) {
+      throw new HttpError(
+        503,
+        "X API rejected the bearer token. Regenerate the app-only token in the X Developer Portal and update X_API_BEARER_TOKEN on Render.",
+      );
+    }
+    if (response.status === 403) {
+      throw new HttpError(
+        503,
+        "X API access denied. Enable Users read for this project (X Developer Portal → your app → User authentication or product access) and confirm the bearer token matches that app.",
+      );
+    }
+    if (response.status === 402) {
+      throw new HttpError(
+        503,
+        "X API quota or billing issue (402). Check usage and plan in the X Developer Portal, then retry.",
+      );
+    }
+    if (response.status === 400) {
+      throw new HttpError(502, "X profile lookup failed (invalid request to X API — check server logs)");
+    }
     throw new HttpError(502, "X profile lookup failed");
   }
   return (await response.json()) as T;
@@ -95,20 +116,40 @@ export function normalizeHandle(value: string): string {
   return value.trim().replace(/^@/, "").toLowerCase();
 }
 
+async function fetchUserByUsername(handle: string, userFields: string): Promise<XUserV2 | null> {
+  const url = new URL(`${X_API}/users/by/username/${encodeURIComponent(handle)}`);
+  url.searchParams.set("user.fields", userFields);
+  try {
+    const body = await xApiGet<{ data?: XUserV2 }>(url.toString());
+    return body.data ?? null;
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      error.status === 502 &&
+      userFields.includes("verified_type")
+    ) {
+      console.warn("[x-official] retrying user lookup with reduced user.fields");
+      const fallback = new URL(`${X_API}/users/by/username/${encodeURIComponent(handle)}`);
+      fallback.searchParams.set("user.fields", "created_at,description,profile_image_url,public_metrics,verified");
+      const body = await xApiGet<{ data?: XUserV2 }>(fallback.toString());
+      return body.data ?? null;
+    }
+    throw error;
+  }
+}
+
 export async function getUserProfile(
   username: string,
   options: GetUserProfileOptions = {},
 ): Promise<XProfile> {
   const requireMinAge = options.requireMinAge !== false;
   const handle = normalizeHandle(username);
-  const url = new URL(`${X_API}/users/by/username/${encodeURIComponent(handle)}`);
-  url.searchParams.set(
-    "user.fields",
+  if (!handle || handle.length > 15) throw new HttpError(400, "Set a valid X username before an eligibility check");
+
+  const data = await fetchUserByUsername(
+    handle,
     "created_at,description,profile_image_url,public_metrics,verified,verified_type",
   );
-
-  const body = await xApiGet<{ data?: XUserV2 }>(url.toString());
-  const data = body.data;
   if (!data?.id || !data.username) throw new HttpError(400, "X account was not found or is unavailable");
 
   const createdAtRaw = data.created_at ?? "";

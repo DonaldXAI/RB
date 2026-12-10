@@ -4,6 +4,8 @@ import {
   AD_DURATION_HOURS,
   AD_PRICE_USDC,
   AD_QUEUE_SLOT_COUNT,
+  AD_SCHEDULE_DAYS,
+  AD_STARTS_PER_DAY,
   AD_VISIBLE_SLOT_COUNT,
   config,
   HttpError,
@@ -12,7 +14,25 @@ import {
   supabase,
   throwDb,
 } from "../config.js";
+import {
+  adAddonCatalogList,
+  adAddonsSubtotalUsdc,
+  addonQuoteLines,
+  initialAddonFulfillment,
+  parseAdAddonIds,
+} from "../lib/adAddons.js";
 import { padAdSections } from "../lib/adSlots.js";
+import {
+  addUtcDays,
+  assertAdStartDateInWindow,
+  buildAdAvailability,
+  countBookingsForDay,
+  midnightUtcIso,
+  parseAdStartDateUtc,
+  adScheduleWindowUtc,
+  toAdDayAvailability,
+} from "../lib/adScheduling.js";
+import { afterAdBannerBooked } from "../services/adBannerPromo.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { adsActionLimiter, adsBookLimiter } from "../middleware/rateLimits.js";
 import { rhiveAdPriceUsdc } from "../lib/rhiveTier.js";
@@ -31,7 +51,24 @@ const txSignature = z.string().trim().regex(/^[1-9A-HJ-NP-Za-km-z]{64,128}$/);
 const bookingId = z.string().uuid();
 
 const publicAdColumns =
-  "id, user_id, headline, image_url, target_url, status, starts_at, ends_at, impressions, clicks, expires_at, created_at";
+  "id, user_id, headline, image_url, target_url, status, starts_on, starts_at, ends_at, impressions, clicks, expires_at, created_at, price_usdc, addons, addon_fulfillment";
+
+const startDateBody = z.object({
+  startDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "startDate must be YYYY-MM-DD (UTC)"),
+});
+
+async function loadAdScheduleRows(): Promise<
+  Array<{ starts_on: string | null; status: string; expires_at: string | null }>
+> {
+  const window = adScheduleWindowUtc();
+  const rows = await supabase
+    .from("ad_banner_bookings")
+    .select("starts_on, status, expires_at")
+    .gte("starts_on", window.today)
+    .lte("starts_on", window.lastDate);
+  if (rows.error) throwDb(rows.error, "load ad schedule");
+  return (rows.data ?? []) as Array<{ starts_on: string | null; status: string; expires_at: string | null }>;
+}
 
 type AdRow = Record<string, unknown>;
 
@@ -47,6 +84,55 @@ async function adListPriceForUser(
     rhivePerksActive: ctx.perksActive,
   };
 }
+
+async function adBookingQuote(userId: string, addonIds: ReturnType<typeof parseAdAddonIds>) {
+  const base = await adListPriceForUser(userId);
+  const addonsUsdc = adAddonsSubtotalUsdc(addonIds);
+  return {
+    ...base,
+    bannerUsdc: base.priceUsdc,
+    addonsUsdc,
+    totalUsdc: base.priceUsdc + addonsUsdc,
+    addons: addonQuoteLines(addonIds),
+  };
+}
+
+router.get("/addons", (_req, res) => {
+  res.json({
+    ok: true,
+    baseBannerUsdc: AD_PRICE_USDC,
+    durationHours: AD_DURATION_HOURS,
+    addons: adAddonCatalogList(),
+    note: "Gold $RHIVE perks discount the base banner only, not add-ons. Pin add-ons are toggles under each spotlight (+$50 Telegram, +$100 X).",
+  });
+});
+
+router.get("/availability", async (_req, res, next) => {
+  try {
+    const window = adScheduleWindowUtc();
+    const rows = await loadAdScheduleRows();
+    const days = [];
+    for (let i = 0; i < AD_SCHEDULE_DAYS; i += 1) {
+      const date = addUtcDays(window.today, i);
+      const booked = countBookingsForDay(rows, date);
+      days.push(toAdDayAvailability(date, booked));
+    }
+    const summary = buildAdAvailability(days, window.today);
+    res.json({
+      ok: true,
+      timezone: "UTC",
+      today: window.today,
+      lastDate: window.lastDate,
+      maxDaysAhead: AD_SCHEDULE_DAYS,
+      startsPerDay: AD_STARTS_PER_DAY,
+      bannerStartsAtUtc: "00:00",
+      holdMinutes: 15,
+      ...summary,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 
 router.get("/slots", async (_req, res, next) => {
   try {
@@ -77,6 +163,7 @@ router.get("/slots", async (_req, res, next) => {
       queueSlotCount: AD_QUEUE_SLOT_COUNT,
       priceUsdc: AD_PRICE_USDC,
       durationHours: AD_DURATION_HOURS,
+      addons: adAddonCatalogList(),
       visible: padded.visible,
       queue: padded.queue,
       slots: padded.slots,
@@ -146,25 +233,42 @@ router.delete("/reservations/:id", requireUser, async (req, res, next) => {
 router.post("/reserve", requireUser, adsBookLimiter, async (req, res, next) => {
   try {
     const user = currentUser(req);
-    parseBody(z.object({}).strict().optional().default({}), req.body ?? {});
+    const reserveBody = parseBody(
+      startDateBody
+        .extend({ addons: z.array(z.string().trim().min(1)).max(8).optional() })
+        .strict(),
+      req.body ?? {},
+    );
+    const startDate = parseAdStartDateUtc(reserveBody.startDate);
+    assertAdStartDateInWindow(startDate);
+    const addonIds = parseAdAddonIds(reserveBody.addons);
 
-    const reserved = await supabase.rpc("reserve_ad_banner_slot", { p_user_id: user.id });
+    const reserved = await supabase.rpc("reserve_ad_banner_slot", {
+      p_user_id: user.id,
+      p_start_date: startDate,
+    });
     if (reserved.error) throwDb(reserved.error, "reserve ad");
 
     const row = await supabase
       .from("ad_banner_bookings")
-      .select("id, status, expires_at")
+      .select("id, status, expires_at, starts_on, starts_at, ends_at")
       .eq("id", reserved.data as string)
       .maybeSingle();
     if (row.error) throwDb(row.error, "load reservation");
 
-    const pricing = await adListPriceForUser(user.id);
+    const quote = await adBookingQuote(user.id, addonIds);
     res.status(201).json({
       ok: true,
       reservation: row.data,
-      priceUsdc: pricing.priceUsdc,
-      listPriceUsdc: pricing.listPriceUsdc,
-      rhiveTier: pricing.tier,
+      startDate,
+      startsAtUtc: midnightUtcIso(startDate),
+      priceUsdc: quote.totalUsdc,
+      bannerUsdc: quote.bannerUsdc,
+      addonsUsdc: quote.addonsUsdc,
+      totalUsdc: quote.totalUsdc,
+      addons: quote.addons,
+      listPriceUsdc: quote.listPriceUsdc,
+      rhiveTier: quote.tier,
       durationHours: AD_DURATION_HOURS,
     });
   } catch (error) {
@@ -196,23 +300,30 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
   try {
     const user = currentUser(req);
     const body = parseBody(
-      z.object({
-        reservationId: bookingId,
-        headline: z.string().trim().min(1).max(80),
-        imageUrl: httpsUrl,
-        targetUrl: httpsUrl,
-        txSignature,
-      }),
+      startDateBody
+        .extend({
+          reservationId: bookingId,
+          headline: z.string().trim().min(1).max(80),
+          imageUrl: httpsUrl,
+          targetUrl: httpsUrl,
+          txSignature,
+          addons: z.array(z.string().trim().min(1)).max(8).optional(),
+        })
+        .strict(),
       req.body,
     );
+
+    const startDate = parseAdStartDateUtc(body.startDate);
+    assertAdStartDateInWindow(startDate);
+    const addonIds = parseAdAddonIds(body.addons);
+    const quote = await adBookingQuote(user.id, addonIds);
 
     const used = await supabase.from("used_transactions").select("signature").eq("signature", body.txSignature).maybeSingle();
     if (used.error) throwDb(used.error, "check ad transaction");
     if (used.data) throw new HttpError(409, "Transaction signature was already used");
 
-    const pricing = await adListPriceForUser(user.id);
     const transfer = await verifyUsdcTransfer(body.txSignature, [
-      { destinationWallet: config.REVENUE_WALLET_ADDRESS, minAmountUsdc: pricing.priceUsdc },
+      { destinationWallet: config.REVENUE_WALLET_ADDRESS, minAmountUsdc: quote.totalUsdc },
     ]);
     if (!transfer.verified) throw new HttpError(400, "Ad payment could not be verified");
 
@@ -223,12 +334,38 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
       p_image_url: body.imageUrl,
       p_target_url: body.targetUrl,
       p_tx_signature: body.txSignature,
+      p_price_usdc: quote.totalUsdc,
+      p_addons: addonIds,
+      p_addon_fulfillment: initialAddonFulfillment(addonIds),
+      p_start_date: startDate,
     });
     if (booked.error) throwDb(booked.error, "book ad");
 
-    const row = await supabase.from("ad_banner_bookings").select(publicAdColumns + ", tx_signature").eq("id", booked.data as string).maybeSingle();
+    const row = await supabase
+      .from("ad_banner_bookings")
+      .select(publicAdColumns + ", tx_signature")
+      .eq("id", booked.data as string)
+      .maybeSingle();
     if (row.error) throwDb(row.error, "load ad booking");
-    res.status(201).json({ ok: true, booking: row.data, priceUsdc: AD_PRICE_USDC, durationHours: AD_DURATION_HOURS });
+
+    const booking = row.data as { status?: string; id?: string } | null;
+    if (booking?.id && booking.status) {
+      void afterAdBannerBooked(booking.id, booking.status).catch((error) =>
+        console.error("[ads] add-on promos failed", error),
+      );
+    }
+
+    res.status(201).json({
+      ok: true,
+      booking: row.data,
+      startDate,
+      startsAtUtc: midnightUtcIso(startDate),
+      bannerUsdc: quote.bannerUsdc,
+      addonsUsdc: quote.addonsUsdc,
+      totalUsdc: quote.totalUsdc,
+      priceUsdc: quote.totalUsdc,
+      durationHours: AD_DURATION_HOURS,
+    });
   } catch (error) {
     next(error);
   }

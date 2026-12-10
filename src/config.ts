@@ -124,6 +124,10 @@ export const AD_DURATION_HOURS = 24;
 export const AD_VISIBLE_SLOT_COUNT = 3;
 export const AD_QUEUE_SLOT_COUNT = 3;
 export const AD_BANNER_SLOT_COUNT = AD_VISIBLE_SLOT_COUNT + AD_QUEUE_SLOT_COUNT;
+/** UTC calendar: max banner starts per day (midnight UTC). */
+export const AD_STARTS_PER_DAY = 3;
+/** Bookable window: today (UTC) through today + (AD_SCHEDULE_DAYS - 1). */
+export const AD_SCHEDULE_DAYS = 7;
 export const VESTING_HOURS = 12;
 export const REFERRAL_DEPOSIT_RATE = 0.02;
 export const REFERRAL_VEST_BONUS_USDC = 0.05;
@@ -252,6 +256,13 @@ const DB_MESSAGES: Record<string, { status: number; message: string }> = {
   RESERVATION_EXPIRED: { status: 409, message: "Ad reservation has expired" },
   RESERVATION_IN_USE: { status: 409, message: "Ad slot is temporarily reserved" },
   AD_SLOTS_FULL: { status: 409, message: "All ad spaces are booked. Try again when a slot opens." },
+  AD_DAY_FULL: { status: 409, message: "That day is full. Pick another date within the next 7 days (UTC)." },
+  AD_DATE_OUT_OF_RANGE: {
+    status: 400,
+    message: "Start date must be within the next 7 days (UTC), starting today.",
+  },
+  START_DATE_REQUIRED: { status: 400, message: "Pick a start date before reserving." },
+  START_DATE_MISMATCH: { status: 400, message: "Start date does not match your reservation." },
 };
 
 export function throwDb(error: { message: string; code?: string }, scope: string): never {

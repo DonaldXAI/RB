@@ -13,6 +13,8 @@ Run each script in the **SQL Editor** (one paste per file). Paths are under `rai
 5. `sql/profiles_rhive_tier.sql`  
 5b. `sql/profiles_referral_code.sql` — short `?ref=` codes (`referral_code` on profiles)  
 6. `sql/ad_banner_three_visible.sql`  
+6b. `sql/ad_banner_addons.sql` — banner reach add-ons (Telegram / X)  
+6c. `sql/ad_banner_scheduling.sql` — UTC day picker (3 starts/day, 7-day window)  
 7. `sql/campaign_telegram_broadcasts.sql`  
 8. `sql/rhive_buyback_receipts.sql`  
 9. `sql/bounty_compliance_overhaul.sql` — bounty model + submission types + payout RPCs (no social gates)  
@@ -44,6 +46,8 @@ Run **once**, in order (skip any you know you already applied):
 | 3 | `sql/profiles_rhive_tier.sql` |
 | 4 | `sql/lovable_api_tables.sql` |
 | 5 | `sql/ad_banner_three_visible.sql` |
+| 5b | `sql/ad_banner_addons.sql` |
+| 5c | `sql/ad_banner_scheduling.sql` |
 | 6 | `sql/campaign_telegram_broadcasts.sql` |
 | 7 | `sql/rhive_buyback_receipts.sql` |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |

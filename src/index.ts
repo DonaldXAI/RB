@@ -177,7 +177,15 @@ async function rotateAdBanners(): Promise<{ completed: number; promoted: number 
       .eq("status", "queued")
       .select("id");
     if (move.error) throw new Error(move.error.message);
-    if (move.data?.length) promoted += 1;
+    if (move.data?.length) {
+      promoted += 1;
+      for (const row of move.data) {
+        const { runAdBannerGoLivePromos } = await import("./services/adBannerPromo.js");
+        void runAdBannerGoLivePromos(row.id as string).catch((error) =>
+          console.error("[cron] ad go-live promos failed", error),
+        );
+      }
+    }
   }
 
   return { completed: completed.data?.length ?? 0, promoted };

@@ -76,14 +76,14 @@ export async function broadcastBuybackReceipt(receiptId: string): Promise<boolea
     ],
   });
 
-  if (sent) {
+  if (sent.ok) {
     await supabase
       .from("rhive_buyback_receipts")
       .update({ telegram_sent_at: new Date().toISOString() })
       .eq("id", receiptId)
       .is("telegram_sent_at", null);
   }
-  return sent;
+  return sent.ok;
 }
 
 /** Sunday job: broadcast the oldest receipt not yet sent to Telegram. */

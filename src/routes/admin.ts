@@ -394,6 +394,83 @@ router.post("/campaigns/status", async (req, res, next) => {
   }
 });
 
+router.get("/ads/fulfillment", async (_req, res, next) => {
+  try {
+    const rows = await supabase
+      .from("ad_banner_bookings")
+      .select("id, headline, target_url, status, starts_at, ends_at, addons, addon_fulfillment, created_at")
+      .in("status", ["active", "queued"])
+      .not("addons", "eq", "[]")
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (rows.error) throwDb(rows.error, "load ad fulfillment queue");
+
+    type Row = {
+      id: string;
+      addons: unknown;
+      addon_fulfillment: unknown;
+      [key: string]: unknown;
+    };
+
+    const pending = (rows.data ?? []).flatMap((row) => {
+      const r = row as Row;
+      const addons = Array.isArray(r.addons) ? (r.addons as string[]) : [];
+      const fulfillment =
+        r.addon_fulfillment && typeof r.addon_fulfillment === "object"
+          ? (r.addon_fulfillment as Record<string, string>)
+          : {};
+      return addons
+        .filter((id) => fulfillment[id] === "pending" || fulfillment[id] === undefined)
+        .map((addonId) => ({ bookingId: r.id, addonId, booking: r }));
+    });
+
+    res.json({ ok: true, pending, bookings: rows.data ?? [] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.patch("/ads/:id/fulfillment", async (req, res, next) => {
+  try {
+    const id = parseParams(z.string().uuid(), req.params.id);
+    const body = parseBody(
+      z.object({
+        addonId: z.enum(["telegram_channel_boost", "x_channel_boost", "telegram_pin", "x_pin"]),
+        status: z.enum(["completed", "skipped"]),
+      }),
+      req.body,
+    );
+
+    const row = await supabase
+      .from("ad_banner_bookings")
+      .select("id, addon_fulfillment")
+      .eq("id", id)
+      .maybeSingle();
+    if (row.error) throwDb(row.error, "load ad fulfillment");
+    if (!row.data) throw new HttpError(404, "Ad banner not found");
+
+    const map =
+      row.data.addon_fulfillment && typeof row.data.addon_fulfillment === "object"
+        ? { ...(row.data.addon_fulfillment as Record<string, string>) }
+        : {};
+    map[body.addonId] = body.status;
+
+    const saved = await supabase
+      .from("ad_banner_bookings")
+      .update({ addon_fulfillment: map })
+      .eq("id", id)
+      .select("id, addon_fulfillment")
+      .maybeSingle();
+    if (saved.error) throwDb(saved.error, "save ad fulfillment");
+
+    await logAdminActionOrThrow(req, "ads.addon_fulfillment", "ad_banner", id, body);
+
+    res.json({ ok: true, fulfillment: saved.data });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post("/ads/:id/takedown", async (req, res, next) => {
   try {
     const id = parseParams(z.string().uuid(), req.params.id);
