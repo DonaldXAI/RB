@@ -20,6 +20,7 @@ import { mapPublicCampaign, PUBLIC_CAMPAIGN_COLUMNS } from "../lib/campaignPubli
 import { validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { campaignsLaunchLimiter } from "../middleware/rateLimits.js";
+import { publicCacheSeconds } from "../middleware/publicCache.js";
 import type { RhiveTier } from "../lib/rhiveTier.js";
 import { verifyUsdcCredit } from "../services/helius.js";
 import { afterCampaignActivated } from "../services/campaignBroadcasts.js";
@@ -31,7 +32,7 @@ const router = Router();
 const browseLimit = z.coerce.number().int().min(1).max(50).default(30);
 const CampaignId = z.string().uuid();
 
-router.get("/browse", async (req, res, next) => {
+router.get("/browse", publicCacheSeconds(30), async (req, res, next) => {
   try {
     const limit = browseLimit.parse(req.query.limit ?? 30);
     const includeEnded = String(req.query.includeEnded ?? "false").toLowerCase() === "true";

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { publicCacheSeconds } from "../middleware/publicCache.js";
 import { z } from "zod";
 import { supabase, throwDb } from "../config.js";
 import { mapReputation, reputationColumns } from "../lib/reputation.js";
@@ -7,7 +8,7 @@ const router = Router();
 
 const limitSchema = z.coerce.number().int().min(1).max(100).default(25);
 
-router.get("/", async (req, res, next) => {
+router.get("/", publicCacheSeconds(60), async (req, res, next) => {
   try {
     const limit = limitSchema.parse(req.query.limit ?? 25);
     const rows = await supabase

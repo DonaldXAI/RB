@@ -22,6 +22,7 @@ import payoutsRouter from "./routes/payouts.js";
 import bountiesRouter, { bountySubmitHandler } from "./routes/bounties.js";
 import raidsRouter from "./routes/raids.js";
 import metaRouter from "./routes/meta.js";
+import homeRouter from "./routes/home.js";
 import socialRouter from "./routes/social.js";
 import rhiveRouter from "./routes/rhive.js";
 import { requireUser } from "./middleware/auth.js";
@@ -68,6 +69,7 @@ app.get("/health", (_req, res) => {
 });
 
 app.use("/api", metaRouter);
+app.use("/api/home", homeRouter);
 app.use("/api/account", accountRouter);
 app.use("/api/activity", activityRouter);
 app.use("/api/leaderboard", leaderboardRouter);

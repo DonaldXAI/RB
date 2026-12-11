@@ -3,10 +3,8 @@ import { z } from "zod";
 import {
   AD_DURATION_HOURS,
   AD_PRICE_USDC,
-  AD_QUEUE_SLOT_COUNT,
   AD_SCHEDULE_DAYS,
   AD_STARTS_PER_DAY,
-  AD_VISIBLE_SLOT_COUNT,
   config,
   HttpError,
   parseBody,
@@ -25,7 +23,8 @@ import {
   maxAdListTotalUsdc,
   parseAdAddonIds,
 } from "../lib/adAddons.js";
-import { padAdSections } from "../lib/adSlots.js";
+import { loadPublicAdSlotsPayload, publicAdBannerColumns } from "../lib/adSlotsPublic.js";
+import { publicCacheSeconds } from "../middleware/publicCache.js";
 import {
   addUtcDays,
   assertAdStartDateInWindow,
@@ -53,9 +52,6 @@ const httpsUrl = z
 
 const txSignature = z.string().trim().regex(/^[1-9A-HJ-NP-Za-km-z]{64,128}$/);
 const bookingId = z.string().uuid();
-
-const publicAdColumns =
-  "id, user_id, headline, image_url, target_url, status, starts_on, starts_at, ends_at, impressions, clicks, expires_at, created_at, price_usdc, addons, addon_fulfillment";
 
 const startDateBody = z.object({
   startDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "startDate must be YYYY-MM-DD (UTC)"),
@@ -104,48 +100,13 @@ async function adBookingQuote(userId: string, addonIds: ReturnType<typeof parseA
 /** Homepage strip + slot grid (same payload). Prefer GET /api/ads/slots; /addons/slots is an alias for Lovable. */
 async function respondAdSlots(_req: Request, res: Response, next: NextFunction) {
   try {
-    const active = await supabase
-      .from("ad_banner_bookings")
-      .select(publicAdColumns)
-      .eq("status", "active")
-      .order("starts_at", { ascending: true })
-      .limit(AD_VISIBLE_SLOT_COUNT);
-    if (active.error) throwDb(active.error, "load active ads");
-
-    const queued = await supabase
-      .from("ad_banner_bookings")
-      .select(publicAdColumns)
-      .eq("status", "queued")
-      .order("starts_at", { ascending: true })
-      .limit(AD_QUEUE_SLOT_COUNT);
-    if (queued.error) throwDb(queued.error, "load queued ads");
-
-    const visibleRows = (active.data ?? []) as AdRow[];
-    const queueRows = (queued.data ?? []) as AdRow[];
-    const padded = padAdSections(visibleRows, queueRows);
-
-    res.json({
-      ok: true,
-      slotCount: AD_VISIBLE_SLOT_COUNT + AD_QUEUE_SLOT_COUNT,
-      visibleSlotCount: AD_VISIBLE_SLOT_COUNT,
-      queueSlotCount: AD_QUEUE_SLOT_COUNT,
-      priceUsdc: AD_PRICE_USDC,
-      durationHours: AD_DURATION_HOURS,
-      addons: adAddonCatalogList(),
-      visible: padded.visible,
-      queue: padded.queue,
-      slots: padded.slots,
-      slotMeta: padded.slotMeta,
-      /** @deprecated use visible + queue */
-      active: visibleRows[0] ?? null,
-      filledCount: padded.slots.filter(Boolean).length,
-    });
+    res.json(await loadPublicAdSlotsPayload());
   } catch (error) {
     next(error);
   }
 }
 
-router.get("/addons/slots", respondAdSlots);
+router.get("/addons/slots", publicCacheSeconds(30), respondAdSlots);
 
 router.get("/addons", (_req, res) => {
   res.json({
@@ -189,14 +150,14 @@ router.get("/availability", async (_req, res, next) => {
   }
 });
 
-router.get("/slots", respondAdSlots);
+router.get("/slots", publicCacheSeconds(30), respondAdSlots);
 
 router.get("/my-ads", requireUser, async (req, res, next) => {
   try {
     const user = currentUser(req);
     const rows = await supabase
       .from("ad_banner_bookings")
-      .select(publicAdColumns + ", tx_signature")
+      .select(publicAdBannerColumns + ", tx_signature")
       .eq("user_id", user.id)
       .order("created_at", { ascending: false });
     if (rows.error) throwDb(rows.error, "load my ads");
@@ -212,7 +173,7 @@ router.get("/reservations/current", requireUser, async (req, res, next) => {
     const user = currentUser(req);
     const row = await supabase
       .from("ad_banner_bookings")
-      .select(publicAdColumns)
+      .select(publicAdBannerColumns)
       .eq("user_id", user.id)
       .eq("status", "reserved")
       .order("expires_at", { ascending: true })
@@ -358,7 +319,7 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
 
     const row = await supabase
       .from("ad_banner_bookings")
-      .select(publicAdColumns + ", tx_signature")
+      .select(publicAdBannerColumns + ", tx_signature")
       .eq("id", booked.data as string)
       .maybeSingle();
     if (row.error) throwDb(row.error, "load ad booking");

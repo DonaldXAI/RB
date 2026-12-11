@@ -34,6 +34,7 @@ export const ROUTE_MANIFEST = [
   "GET /api/account/verification",
   "GET /api/account/creator-rules",
   "POST /api/account/creator-rules",
+  "GET /api/home/bootstrap",
   "GET /api/activity/feed",
   "GET /api/leaderboard",
   "GET /api/referrals/me",

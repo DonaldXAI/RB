@@ -28,6 +28,7 @@ import {
 } from "../lib/bountySubmissionPolicy.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { bountiesSubmitLimiter } from "../middleware/rateLimits.js";
+import { publicCacheSeconds } from "../middleware/publicCache.js";
 import { afterVerifiedRaid } from "../services/campaignBroadcasts.js";
 import { getRhivePerksContext } from "../services/rhiveProfile.js";
 import { gradeBountySubmission } from "../services/submissionGrader.js";
@@ -287,7 +288,7 @@ function minCategoryRate(rates: Record<string, number>): number {
   return asUsdc(Math.min(...positives));
 }
 
-router.get("/categories", async (req, res, next) => {
+router.get("/categories", publicCacheSeconds(300), async (req, res, next) => {
   try {
     const campaignId = z.string().uuid().optional().parse(req.query.campaignId ?? undefined);
     let requiresXPost = false;

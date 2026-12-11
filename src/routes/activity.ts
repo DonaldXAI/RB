@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { publicCacheSeconds } from "../middleware/publicCache.js";
 import { asUsdc, supabase, throwDb } from "../config.js";
 import { BOUNTY_CATEGORY_LABELS, type BountyCategory } from "../lib/bountyCategories.js";
 
@@ -17,7 +18,7 @@ type FeedItem = {
   amountUsdc?: number;
 };
 
-router.get("/feed", async (_req, res, next) => {
+router.get("/feed", publicCacheSeconds(30), async (_req, res, next) => {
   try {
     const since = new Date(Date.now() - WINDOW_DAYS * DAY_MS).toISOString();
     const items: FeedItem[] = [];
