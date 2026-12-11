@@ -51,19 +51,31 @@ const httpsUrl = z
   .max(2048)
   .refine((value) => value.startsWith("https://"), "URL must use https");
 
+const bountySubmitBodySchema = z.object({
+  campaignId: z.string().uuid(),
+  bountyCategory: z.enum([...BOUNTY_CATEGORIES] as [BountyCategory, ...BountyCategory[]]),
+  deliverableUrl: httpsUrl.optional(),
+  deliverableText: z.string().trim().min(40).max(20_000),
+});
+
+/** Map legacy raid field names; canonical contract uses bountyCategory + deliverable*. */
+function normalizeBountySubmitBody(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const o = { ...(raw as Record<string, unknown>) };
+  if (o.bountyCategory == null && o.actionType != null) o.bountyCategory = o.actionType;
+  if (o.bountyCategory == null && o.action_type != null) o.bountyCategory = o.action_type;
+  if (o.deliverableUrl == null && o.tweetUrl != null) o.deliverableUrl = o.tweetUrl;
+  if (o.deliverableUrl == null && o.tweet_url != null) o.deliverableUrl = o.tweet_url;
+  if (o.deliverableText == null && o.tweetText != null) o.deliverableText = o.tweetText;
+  if (o.deliverableText == null && o.tweet_text != null) o.deliverableText = o.tweet_text;
+  return o;
+}
+
 export async function bountySubmitHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const user = currentUser(req);
     const replaceRejected = req.originalUrl.includes("/resubmit");
-    const body = parseBody(
-      z.object({
-        campaignId: z.string().uuid(),
-        bountyCategory: z.enum([...BOUNTY_CATEGORIES] as [BountyCategory, ...BountyCategory[]]),
-        deliverableUrl: httpsUrl.optional(),
-        deliverableText: z.string().trim().min(40).max(20_000),
-      }),
-      req.body,
-    );
+    const body = parseBody(bountySubmitBodySchema, normalizeBountySubmitBody(req.body));
 
     if (!isBountyCategory(body.bountyCategory)) throw new HttpError(400, "Invalid bounty category");
 

@@ -23,6 +23,8 @@
 | Browse raids | `GET /api/campaigns/browse?limit=30&includeEnded=false` (no auth) |
 | Launch new raid | `POST /api/campaigns/launch` (auth) → `awaiting_deposit` + `deposit` fee breakdown |
 | Raider history | `GET /api/raids/history?limit=50` |
+| Submit work | `POST /api/bounties/submit` or `POST /api/bounties/resubmit` (same body; aliases on `/api/raids/*`) |
+| Bounty categories | `GET /api/bounties/categories` (no auth) — `urlOptional`, `mayUseXPost` |
 | Receipts | `GET /api/payouts/receipts?limit=50` (payouts + founder deposit txs) |
 | Signed-in verification pending | `GET /api/account/verification` → `{ status, flags, pending[] }` |
 | Founder flags | `GET /api/founders/flags` → social/wallet gates + `campaignsAwaitingDeposit` |
@@ -176,9 +178,11 @@ Query (optional): `campaignId=<uuid>`
     {
       "id": "uuid",
       "raider_id": "uuid",
-      "action_type": "follow | repost | reply | quote | post",
-      "tweet_url": "string",
-      "tweet_text": "string",
+      "action_type": "meme_pack | lore_alpha | short_video | beta_test | custom_task",
+      "deliverable_url": "https://… | null",
+      "deliverable_text": "string",
+      "tweet_url": "string (legacy mirror of deliverable_url)",
+      "tweet_text": "string (legacy mirror of deliverable_text)",
       "status": "verified | rejected",
       "earned_usdc": 0,
       "vests_at": "ISO8601 | null",
@@ -442,17 +446,32 @@ Reputation and eligibility responses include `xBadgeType`, `raidHiveVerified`, a
 
 ---
 
-## 4. Raid submit (proof URL)
+## 4. Bounty submit / resubmit (canonical)
 
-`POST /api/raids/submit` or `POST /api/raids/resubmit`
+**Preferred paths:** `POST /api/bounties/submit` · `POST /api/bounties/resubmit`  
+**Aliases (same handler):** `POST /api/raids/submit` · `POST /api/raids/resubmit`
+
+**Auth:** Bearer required. Profile must have `x_username`. One active submission per campaign; **resubmit** replaces a **rejected** row only.
+
+**Category list:** `GET /api/bounties/categories` → `{ ok, categories: [{ id, label, mayUseXPost, urlOptional, minUsdcPerApproval, defaultUsdcPerApproval }] }`.
+
+**Request body (canonical — use these in Lovable):**
 
 ```json
 {
   "campaignId": "uuid",
-  "actionType": "follow | repost | reply | quote | post",
-  "tweetUrl": "https://x.com/... or https://twitter.com/... (required except follow)"
+  "bountyCategory": "meme_pack | lore_alpha | short_video | beta_test | custom_task",
+  "deliverableText": "string, min 40 chars — your work / summary for AI grading",
+  "deliverableUrl": "optional https URL — required unless category urlOptional is true"
 }
 ```
+
+Rules:
+
+- `bountyCategory` must be **funded** on the campaign (`campaign.bountyRates[category] > 0`).
+- `deliverableUrl`: **https** only. If it is an **X status URL**, category must have `mayUseXPost` (not `beta_test` when campaign `requiresXPost`).
+- `urlOptional: true` → `beta_test`, `custom_task` may omit URL (text-only).
+- Legacy names `actionType` / `tweetUrl` / `tweetText` are accepted as aliases but **deprecated** (engagement types `repost`/`follow` are invalid).
 
 Success (verified):
 
@@ -463,20 +482,25 @@ Success (verified):
     "id": "uuid",
     "status": "verified",
     "earnedUsdc": 0,
-    "vestsAt": "ISO8601"
-  }
+    "vestsAt": "ISO8601",
+    "bountyCategory": "lore_alpha",
+    "categoryLabel": "Lore & alpha"
+  },
+  "grade": { "approved": true, "reason": "…" }
 }
 ```
 
-Rejected (graded actions):
+Rejected (still **201** — saved as `rejected`, raider may **resubmit** while pool active):
 
 ```json
 {
   "ok": true,
   "submission": { "id", "status": "rejected", "ai_reason", "earned_usdc" },
-  "grade": { ... }
+  "grade": { "approved": false, "reason": "…" }
 }
 ```
+
+**Raider history** `GET /api/raids/history` returns camelCase: `bountyCategory`, `categoryLabel`, `deliverableUrl` (not `actionType` / `tweetUrl`).
 
 ---
 

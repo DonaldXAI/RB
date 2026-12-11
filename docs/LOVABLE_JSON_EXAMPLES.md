@@ -15,8 +15,9 @@
     {
       "submissionId": "550e8400-e29b-41d4-a716-446655440001",
       "campaignId": "550e8400-e29b-41d4-a716-446655440002",
-      "actionType": "repost",
-      "tweetUrl": "https://x.com/someuser/status/1234567890",
+      "bountyCategory": "lore_alpha",
+      "categoryLabel": "Lore & alpha",
+      "deliverableUrl": "https://x.com/someuser/status/1234567890",
       "status": "verified",
       "earnedUsdc": 1.25,
       "vestsAt": "2026-11-27T22:00:00.000Z",
@@ -35,7 +36,7 @@
 }
 ```
 
-- `actionType`: `follow` | `repost` | `reply` | `quote` | `post`
+- `bountyCategory`: `meme_pack` | `lore_alpha` | `short_video` | `beta_test` | `custom_task`
 - `status`: `verified` | `rejected`
 - `campaign`: object or `null`
 
@@ -213,6 +214,23 @@ Use **`GET /api/account/verification`** for raider onboarding.
 
 ---
 
+## POST /api/bounties/submit (and POST /api/bounties/resubmit)
+
+Same body; resubmit only when prior submission is `rejected`. Aliases: `/api/raids/submit`, `/api/raids/resubmit`.
+
+```json
+{
+  "campaignId": "550e8400-e29b-41d4-a716-446655440002",
+  "bountyCategory": "meme_pack",
+  "deliverableText": "Three original memes about the project lore with captions explaining each joke and how it ties to the brief.",
+  "deliverableUrl": "https://drive.google.com/file/d/example/view"
+}
+```
+
+Optional X proof (when `mayUseXPost` on category): `deliverableUrl` = public `https://x.com/.../status/...` plus `deliverableText` summary.
+
+---
+
 ## Related (browse + launch)
 
 **GET /api/campaigns/browse** — no auth.
@@ -226,12 +244,12 @@ Use **`GET /api/account/verification`** for raider onboarding.
       "status": "active",
       "projectName": "Example Project",
       "projectHandle": "example-project",
-      "brief": "Raid our launch tweet",
-      "tickerOrHashtag": "$EXMP",
-      "targetUsername": "example",
-      "targetTweetId": "1234567890",
+      "projectBrief": "Explain our token narrative",
+      "deliverableRequirements": "Original thread or meme pack; no engagement farming",
+      "requiresXPost": false,
       "minFollowers": 150,
-      "baseRates": { "repost": 1.0, "reply": 1.5, "quote": 2.0, "follow": 0.5, "post": 0 },
+      "bountyRates": { "lore_alpha": 8, "meme_pack": 5 },
+      "baseRates": { "lore_alpha": 8, "meme_pack": 5 },
       "remainingBudgetUsdc": 420.5,
       "totalBudgetUsdc": 500.0,
       "endsAt": "2026-11-30T12:00:00.000Z",

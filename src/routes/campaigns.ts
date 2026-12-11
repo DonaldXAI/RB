@@ -557,7 +557,7 @@ router.get("/:campaignId/submissions", async (req, res, next) => {
     const rows = await supabase
       .from("submissions")
       .select(
-        "id, raider_id, action_type, tweet_url, tweet_text, status, earned_usdc, vests_at, vested, ai_reason, created_at, flagged_by_creator, flag_reason",
+        "id, raider_id, action_type, deliverable_url, deliverable_text, tweet_url, tweet_text, status, earned_usdc, vests_at, vested, ai_reason, created_at, flagged_by_creator, flag_reason",
       )
       .eq("campaign_id", campaign.id)
       .order("created_at", { ascending: false });
