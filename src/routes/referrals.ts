@@ -32,6 +32,13 @@ router.get("/me", requireUser, async (req, res, next) => {
     const referralCode = await ensureProfileReferralCode(user.id);
     const referralLink = buildReferralLink(referralCode);
 
+    const profile = await supabase
+      .from("profiles")
+      .select("referred_by")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (profile.error) throwDb(profile.error, "load referral attachment");
+
     const referred = await supabase
       .from("profiles")
       .select("id", { count: "exact", head: true })
@@ -39,6 +46,7 @@ router.get("/me", requireUser, async (req, res, next) => {
     if (referred.error) throwDb(referred.error, "count referrals");
 
     const referredUserCount = referred.count ?? 0;
+    const referredBy = (profile.data?.referred_by as string | null) ?? null;
 
     res.json({
       ok: true,
@@ -47,6 +55,8 @@ router.get("/me", requireUser, async (req, res, next) => {
       code: referralCode,
       referralLink,
       link: referralLink,
+      referredBy,
+      canAttachReferrer: !referredBy,
       referredUserCount,
       referredCount: referredUserCount,
       founderDepositBonusRate: REFERRAL_DEPOSIT_RATE,
@@ -104,7 +114,13 @@ router.post("/attach", requireUser, async (req, res, next) => {
     if (profile.error) throwDb(profile.error, "load referral profile");
     if (!profile.data) throw new HttpError(404, "Profile not found");
     if (profile.data.referred_by) {
-      res.json({ ok: true, attached: false, reason: "already_set", referredBy: profile.data.referred_by });
+      res.json({
+        ok: true,
+        attached: false,
+        reason: "already_set",
+        referredBy: profile.data.referred_by,
+        retryable: false,
+      });
       return;
     }
 
@@ -118,7 +134,7 @@ router.post("/attach", requireUser, async (req, res, next) => {
     if (updated.error) throwDb(updated.error, "attach referrer");
     if (!updated.data) throw new HttpError(409, "Referrer was already set");
 
-    res.json({ ok: true, attached: true, referredBy: referrerId });
+    res.json({ ok: true, attached: true, referredBy: referrerId, retryable: false });
   } catch (error) {
     next(error);
   }

@@ -20,6 +20,12 @@ import {
   isBountyCategory,
 } from "../lib/bountyCategories.js";
 import { submissionRequiresPublicDisclosure } from "../lib/bountyDisclosure.js";
+import {
+  campaignRequiresXPost,
+  deliverableUrlRequired,
+  submissionResubmitEligible,
+  xPostPolicyLabel,
+} from "../lib/bountySubmissionPolicy.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { bountiesSubmitLimiter } from "../middleware/rateLimits.js";
 import { afterVerifiedRaid } from "../services/campaignBroadcasts.js";
@@ -93,13 +99,17 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
 
     const existing = await supabase
       .from("submissions")
-      .select("id, status")
+      .select("id, status, resubmit_allowed")
       .eq("campaign_id", body.campaignId)
       .eq("raider_id", user.id)
       .maybeSingle();
     if (existing.error) throwDb(existing.error, "check submission");
     if (existing.data) {
       if (replaceRejected && existing.data.status === "rejected") {
+        const resubmitAllowed = existing.data.resubmit_allowed !== false;
+        if (!resubmitAllowed) {
+          throw new HttpError(409, "This rejection is final — resubmission is not allowed for this bounty.");
+        }
         await supabase
           .from("submissions")
           .delete()
@@ -133,15 +143,25 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
       throw new HttpError(400, "This bounty category is not funded");
     }
 
-    const requiresXPost = campaign.requires_x_post === true;
-    const urlOptional = CATEGORIES_URL_OPTIONAL.has(body.bountyCategory);
+    const requiresXPost = campaignRequiresXPost(campaign);
 
-    if (requiresXPost && body.bountyCategory === "beta_test") {
-      throw new HttpError(400, "This bounty expects a voluntary public post; choose a category that supports X posts.");
+    if (requiresXPost && !CATEGORIES_MAY_USE_X_POST.has(body.bountyCategory)) {
+      throw new HttpError(
+        400,
+        "This bounty requires a public X post. Choose meme_pack, lore_alpha, short_video, or custom_task.",
+      );
     }
+
+    const urlRequired = deliverableUrlRequired(body.bountyCategory, requiresXPost);
 
     let deliverableUrl = body.deliverableUrl ?? "";
     let gradingText = body.deliverableText;
+
+    if (requiresXPost) {
+      if (!body.deliverableUrl || !isXStatusUrl(body.deliverableUrl)) {
+        throw new HttpError(400, "This bounty requires a public X post URL in deliverableUrl.");
+      }
+    }
 
     if (body.deliverableUrl) {
       if (isXStatusUrl(body.deliverableUrl)) {
@@ -150,9 +170,9 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
         }
         const proof = await voluntaryXPostProof(body.deliverableUrl, xUsername);
         deliverableUrl = proof.url;
-        gradingText = `${body.deliverableText}\n\n---\nVoluntary X post (oEmbed/API):\n${proof.textForGrading}`;
+        gradingText = `${body.deliverableText}\n\n---\nX post (oEmbed/API):\n${proof.textForGrading}`;
       }
-    } else if (!urlOptional) {
+    } else if (urlRequired) {
       throw new HttpError(400, "deliverableUrl (https) is required for this bounty category.");
     }
 
@@ -205,11 +225,26 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
           ai_reason: grade.reason,
           earned_usdc: payoutAmount,
           vested: false,
+          resubmit_allowed: grade.resubmitAllowed !== false,
         })
         .select("id, status, ai_reason, earned_usdc")
         .single();
       if (rejected.error) throwDb(rejected.error, "reject submission");
-      res.status(201).json({ ok: true, submission: rejected.data, grade });
+      const resubmit = submissionResubmitEligible({
+        submissionStatus: "rejected",
+        resubmitAllowed: grade.resubmitAllowed !== false,
+        campaign,
+      });
+      res.status(201).json({
+        ok: true,
+        submission: {
+          ...rejected.data,
+          resubmitAllowed: grade.resubmitAllowed !== false,
+          resubmitEligible: resubmit.eligible,
+          resubmitBlockedReason: resubmit.reason,
+        },
+        grade,
+      });
       return;
     }
 
@@ -252,18 +287,52 @@ function minCategoryRate(rates: Record<string, number>): number {
   return asUsdc(Math.min(...positives));
 }
 
-router.get("/categories", (_req, res) => {
-  res.json({
-    ok: true,
-    categories: BOUNTY_CATEGORIES.map((id) => ({
-      id,
-      label: BOUNTY_CATEGORY_LABELS[id],
-      mayUseXPost: CATEGORIES_MAY_USE_X_POST.has(id),
-      urlOptional: CATEGORIES_URL_OPTIONAL.has(id),
-      minUsdcPerApproval: BOUNTY_CATEGORY_MIN_USDC[id],
-      defaultUsdcPerApproval: BOUNTY_CATEGORY_DEFAULT_USDC[id],
-    })),
-  });
+router.get("/categories", async (req, res, next) => {
+  try {
+    const campaignId = z.string().uuid().optional().parse(req.query.campaignId ?? undefined);
+    let requiresXPost = false;
+    let campaignStatus: string | null = null;
+    let campaignEndsAt: string | null = null;
+    if (campaignId) {
+      const camp = await supabase
+        .from("campaigns")
+        .select("requires_x_post, status, ends_at")
+        .eq("id", campaignId)
+        .maybeSingle();
+      if (camp.error) throwDb(camp.error, "load campaign for categories");
+      if (camp.data) {
+        requiresXPost = camp.data.requires_x_post === true;
+        campaignStatus = String(camp.data.status ?? "");
+        campaignEndsAt = String(camp.data.ends_at ?? "");
+      }
+    }
+    res.json({
+      ok: true,
+      campaign:
+        campaignId && campaignStatus
+          ? {
+              campaignId,
+              requiresXPost,
+              xPostPolicy: xPostPolicyLabel(requiresXPost),
+              acceptingSubmissions:
+                campaignStatus === "active" &&
+                (campaignEndsAt ? Date.parse(campaignEndsAt) > Date.now() : false),
+            }
+          : null,
+      categories: BOUNTY_CATEGORIES.map((id) => ({
+        id,
+        label: BOUNTY_CATEGORY_LABELS[id],
+        mayUseXPost: CATEGORIES_MAY_USE_X_POST.has(id),
+        urlOptional: CATEGORIES_URL_OPTIONAL.has(id),
+        /** Use this (not urlOptional alone) to show/require the link field when campaignId is set. */
+        urlRequired: deliverableUrlRequired(id, requiresXPost),
+        minUsdcPerApproval: BOUNTY_CATEGORY_MIN_USDC[id],
+        defaultUsdcPerApproval: BOUNTY_CATEGORY_DEFAULT_USDC[id],
+      })),
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.use(requireUser);

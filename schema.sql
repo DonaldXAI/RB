@@ -101,6 +101,7 @@ create table public.submissions (
   earned_usdc numeric not null default 0 check (earned_usdc >= 0),
   vests_at timestamptz,
   vested boolean not null default false,
+  resubmit_allowed boolean not null default true,
   created_at timestamptz not null default now(),
   constraint submissions_campaign_raider_uidx unique (campaign_id, raider_id)
 );

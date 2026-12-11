@@ -2,7 +2,9 @@ import { Router } from "express";
 import { z } from "zod";
 import { asUsdc, HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { BOUNTY_CATEGORY_LABELS, isBountyCategory } from "../lib/bountyCategories.js";
-import { PUBLIC_CAMPAIGN_COLUMNS } from "../lib/campaignPublic.js";
+import { mapPublicCampaign, PUBLIC_CAMPAIGN_COLUMNS } from "../lib/campaignPublic.js";
+import { mapClaimPayoutTxHashes } from "../lib/payoutClaimLinks.js";
+import { submissionResubmitEligible } from "../lib/bountySubmissionPolicy.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { bountiesSubmitLimiter } from "../middleware/rateLimits.js";
 import { bountySubmitHandler } from "./bounties.js";
@@ -15,18 +17,53 @@ router.get("/history", requireUser, async (req, res, next) => {
   try {
     const user = currentUser(req);
     const limit = historyLimit.parse(req.query.limit ?? 50);
-    const rows = await supabase
-      .from("submissions")
-      .select(
-        `id, campaign_id, action_type, deliverable_url, tweet_url, status, earned_usdc, vests_at, vested, ai_reason, created_at,
-        campaigns (id, project_name, project_handle, status, ends_at)`,
-      )
-      .eq("raider_id", user.id)
-      .order("created_at", { ascending: false })
-      .limit(limit);
+    const [rows, paidPayouts] = await Promise.all([
+      supabase
+        .from("submissions")
+        .select(
+          `id, campaign_id, action_type, deliverable_url, tweet_url, status, earned_usdc, vests_at, vested, ai_reason, created_at, resubmit_allowed,
+        campaigns (${PUBLIC_CAMPAIGN_COLUMNS})`,
+        )
+        .eq("raider_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(limit),
+      supabase
+        .from("payout_requests")
+        .select("payout_tx_hash, net_amount_usdc, processed_at")
+        .eq("user_id", user.id)
+        .eq("status", "paid")
+        .eq("request_type", "raider_payout")
+        .not("payout_tx_hash", "is", null)
+        .order("processed_at", { ascending: true }),
+    ]);
     if (rows.error) throwDb(rows.error, "load submission history");
+    if (paidPayouts.error) throwDb(paidPayouts.error, "load payout history");
+
+    const payoutByClaim = mapClaimPayoutTxHashes(
+      (rows.data ?? []).map((row) => ({
+        submissionId: row.id as string,
+        earnedUsdc: asUsdc(row.earned_usdc),
+        vestsAt: row.vests_at as string | null,
+        vested: row.vested === true,
+      })),
+      paidPayouts.data ?? [],
+    );
+
     const history = (rows.data ?? []).map((row) => {
       const cat = String(row.action_type ?? "");
+      const campaignJoined = row.campaigns as Record<string, unknown> | Record<string, unknown>[] | null;
+      const campaignRaw = Array.isArray(campaignJoined) ? campaignJoined[0] : campaignJoined;
+      const campaign = campaignRaw ? mapPublicCampaign(campaignRaw) : null;
+      const resubmitAllowed = row.resubmit_allowed !== false;
+      const resubmit = submissionResubmitEligible({
+        submissionStatus: String(row.status ?? ""),
+        resubmitAllowed,
+        campaign: {
+          status: String(campaignRaw?.status ?? ""),
+          ends_at: String(campaignRaw?.ends_at ?? ""),
+        },
+      });
+      const payoutTxHash = payoutByClaim.get(row.id as string) ?? null;
       return {
         submissionId: row.id,
         campaignId: row.campaign_id,
@@ -39,7 +76,12 @@ router.get("/history", requireUser, async (req, res, next) => {
         vested: row.vested,
         aiReason: row.ai_reason,
         createdAt: row.created_at,
-        campaign: row.campaigns,
+        resubmitAllowed,
+        resubmitEligible: resubmit.eligible,
+        resubmitBlockedReason: resubmit.reason,
+        payoutTxHash,
+        claimPayoutTxHash: payoutTxHash,
+        campaign,
       };
     });
     res.json({ ok: true, history });

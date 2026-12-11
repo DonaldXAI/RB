@@ -335,7 +335,11 @@ router.post("/templates", async (req, res, next) => {
       .select("id, name, draft")
       .single();
     if (saved.error) throwDb(saved.error, "save campaign template");
-    res.status(201).json({ ok: true, template: saved.data });
+    res.status(201).json({
+      ok: true,
+      template: saved.data,
+      templates: [saved.data],
+    });
   } catch (error) {
     next(error);
   }

@@ -70,6 +70,7 @@ export const ROUTE_MANIFEST = [
   "POST /api/payouts/request",
   "GET /api/reputation/me",
   "GET /api/reputation/:profileId",
+  "GET /api/projects/:handle/history",
   "GET /api/projects/:handle/reputation",
   "GET /api/click-links/:id",
   "POST /api/click-links/:id",
