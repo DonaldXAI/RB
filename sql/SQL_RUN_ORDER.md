@@ -71,6 +71,7 @@ Run **after** `profiles_rhive_tier.sql` (or re-run `profiles_rhive_tier.sql` aft
 | 2 | **`sql/security_rls_explicit_deny.sql`** — explicit deny policies (silences Supabase “RLS enabled, no policy”) |
 | 3 | `sql/security_revoke_profile_trigger_execute.sql` — clears advisor warnings on `profiles_block_sensitive_client_update` |
 | 4 | `sql/security_advisor_fixes.sql` — optional; legacy RPC lockdown |
+| 5 | **`sql/security_rls_tighten_launch.sql`** — pre-launch: drop stray Lovable policies, deny anon on profiles, lock all SECURITY DEFINER funcs |
 
 Render **`SUPABASE_SERVICE_ROLE_KEY`** bypasses RLS; Lovable must use **`VITE_API_URL`**, not direct Supabase writes to money tables.
 

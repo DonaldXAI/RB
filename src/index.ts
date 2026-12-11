@@ -39,7 +39,14 @@ app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(
   helmet({
-    contentSecurityPolicy: false,
+    // JSON API only; browsers should not treat Render as an HTML app origin.
+    contentSecurityPolicy: {
+      useDefaults: true,
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
     crossOriginResourcePolicy: { policy: "cross-origin" },
   }),
 );

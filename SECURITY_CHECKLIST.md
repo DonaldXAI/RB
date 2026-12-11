@@ -23,7 +23,9 @@
 ## Supabase
 
 - Run `sql/security_rls_hardening.sql` after base schema.
-- Run `sql/security_advisor_fixes.sql`, `sql/security_rls_explicit_deny.sql`, `sql/campaign_templates_worker_only.sql`, `sql/admin_nonces_message.sql` as needed.
+- Run `sql/security_rls_explicit_deny.sql`, then **`sql/security_rls_tighten_launch.sql`** before public launch.
+- Run `sql/security_advisor_fixes.sql`, `sql/campaign_templates_worker_only.sql`, `sql/admin_nonces_message.sql` as needed.
+- Frontend CSP: `docs/LOVABLE_CSP.md` (Cloudflare Report-Only → enforce).
 
 Templates, drafts, and saved raids are **Render API only**.
 
