@@ -29,6 +29,7 @@ import { founderRhivePerksOptIn, getRhivePerksContext } from "../services/rhiveP
 const router = Router();
 
 const browseLimit = z.coerce.number().int().min(1).max(50).default(30);
+const CampaignId = z.string().uuid();
 
 router.get("/browse", async (req, res, next) => {
   try {
@@ -54,10 +55,23 @@ router.get("/browse", async (req, res, next) => {
   }
 });
 
+/** Public GET /:uuid only; deposit/submissions and named routes still require auth. */
+function requireUserExceptPublicCampaignDetail(
+  req: Parameters<typeof requireUser>[0],
+  res: Parameters<typeof requireUser>[1],
+  next: Parameters<typeof requireUser>[2],
+): void {
+  if (req.method === "GET") {
+    const parts = req.path.split("/").filter(Boolean);
+    if (parts.length === 1 && CampaignId.safeParse(parts[0]).success) {
+      next();
+      return;
+    }
+  }
+  void requireUser(req, res, next);
+}
 
-router.use(requireUser);
-
-const CampaignId = z.string().uuid();
+router.use(requireUserExceptPublicCampaignDetail);
 const TemplateId = z.string().uuid();
 const txSignature = z.string().trim().regex(/^[1-9A-HJ-NP-Za-km-z]{64,128}$/);
 
