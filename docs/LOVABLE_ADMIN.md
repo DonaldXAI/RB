@@ -48,10 +48,20 @@ List items are camelCase (`payoutRequestId`, `netAmountUsdc`, `requestType`, `us
 
 ## Step 4 — Submissions + users
 
-`GET /api/admin/submissions`  
-`POST /api/admin/submissions/override` — `{ submissionId, decision: "approve"|"reject_strike", reason }`  
-`GET /api/admin/users?q=`  
-`POST /api/admin/users/moderate` — `{ userId, action: "add_strike"|"reset_strikes"|"ban"|"unban" }`
+| Method | Path |
+|--------|------|
+| GET | `/api/admin/submissions?limit=50&status=verified\|rejected&flagged=true` |
+| POST | `/api/admin/submissions/override` |
+| GET | `/api/admin/users?q=&limit=50` |
+| POST | `/api/admin/users/moderate` |
+
+**Override** `{ submissionId, decision: "approve" \| "reject_strike", reason }`  
+- `approve` — forces **verified** (budget must cover `earnedUsdc`); starts vesting.  
+- `reject_strike` — rejects and adds a **strike** (reverses pending/vested funds per RPC rules).
+
+**Moderate** `{ userId, action: "add_strike" \| "reset_strikes" \| "ban" \| "unban" }`
+
+List responses are **camelCase** with nested `raider` / `campaign` on submissions.
 
 ## Step 5 — Campaigns + ads
 

@@ -11,6 +11,8 @@ import {
 } from "../services/rhiveBuybackBroadcast.js";
 import { ADMIN_CAMPAIGN_LIST_SELECT, mapAdminCampaign } from "../lib/adminCampaign.js";
 import { ADMIN_PAYOUT_LIST_SELECT, mapAdminPayout, summarizeBatchConfirm } from "../lib/adminPayout.js";
+import { ADMIN_SUBMISSION_LIST_SELECT, mapAdminSubmission } from "../lib/adminSubmission.js";
+import { ADMIN_USER_LIST_COLUMNS, mapAdminUser } from "../lib/adminUser.js";
 import { bountyDraftFromStoredCampaign, validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 
 const router = Router();
@@ -52,22 +54,40 @@ router.get("/payouts", async (req, res, next) => {
 router.get("/submissions", async (req, res, next) => {
   try {
     const query = parseBody(
-      z.object({ limit: listLimit }),
-      { limit: Number(req.query.limit ?? 50) },
+      z.object({
+        limit: listLimit,
+        status: z.enum(["verified", "rejected"]).optional(),
+        flagged: z
+          .union([z.literal("true"), z.literal("false"), z.literal("1"), z.literal("0")])
+          .optional(),
+      }),
+      {
+        limit: Number(req.query.limit ?? 50),
+        status: req.query.status,
+        flagged: req.query.flagged,
+      },
     );
-    const rows = await supabase
+    let request = supabase
       .from("submissions")
-      .select(
-        "id, campaign_id, raider_id, action_type, tweet_url, status, earned_usdc, ai_reason, flagged_by_creator, flag_reason, created_at",
-      )
+      .select(ADMIN_SUBMISSION_LIST_SELECT)
       .order("created_at", { ascending: false })
       .limit(query.limit ?? 50);
+    if (query.status) request = request.eq("status", query.status);
+    if (query.flagged === "true" || query.flagged === "1") {
+      request = request.eq("flagged_by_creator", true);
+    }
+    const rows = await request;
     if (rows.error) throwDb(rows.error, "list submissions");
+    const submissions = (rows.data ?? []).map((row) =>
+      mapAdminSubmission(row as Parameters<typeof mapAdminSubmission>[0]),
+    );
     await logAdminAction(req, "submissions.list", "submission", "list", {
       limit: query.limit,
-      count: rows.data?.length ?? 0,
+      status: query.status ?? null,
+      flagged: query.flagged ?? null,
+      count: submissions.length,
     });
-    res.json({ ok: true, submissions: rows.data ?? [] });
+    res.json({ ok: true, submissions });
   } catch (error) {
     next(error);
   }
@@ -84,7 +104,7 @@ router.get("/users", async (req, res, next) => {
     );
     let request = supabase
       .from("profiles")
-      .select("id, x_username, wallet_address, strikes, is_banned, x_followers, available_usdc, created_at")
+      .select(ADMIN_USER_LIST_COLUMNS)
       .order("created_at", { ascending: false })
       .limit(query.limit ?? 50);
     if (query.q) {
@@ -98,7 +118,8 @@ router.get("/users", async (req, res, next) => {
       limit: query.limit,
       count: rows.data?.length ?? 0,
     });
-    res.json({ ok: true, users: rows.data ?? [] });
+    const users = (rows.data ?? []).map((row) => mapAdminUser(row as Parameters<typeof mapAdminUser>[0]));
+    res.json({ ok: true, users });
   } catch (error) {
     next(error);
   }
@@ -323,7 +344,16 @@ router.post("/submissions/override", async (req, res, next) => {
       reason: body.reason,
     });
 
-    res.json({ ok: true, submissionId: body.submissionId, result: updated.data });
+    res.json({
+      ok: true,
+      submissionId: body.submissionId,
+      decision: body.decision,
+      result: updated.data,
+      message:
+        body.decision === "approve"
+          ? "Submission verified; payout enters vesting window."
+          : "Submission rejected and raider strike applied per policy.",
+    });
   } catch (error) {
     next(error);
   }
@@ -346,7 +376,19 @@ router.post("/users/moderate", async (req, res, next) => {
 
     await logAdminActionOrThrow(req, "users.moderate", "profile", body.userId, { action: body.action });
 
-    res.json({ ok: true, profile: moderated.data });
+    const profileJson = moderated.data as { id?: string; strikes?: number; is_banned?: boolean } | null;
+    res.json({
+      ok: true,
+      action: body.action,
+      profile: profileJson
+        ? {
+            profileId: profileJson.id ?? body.userId,
+            strikes: profileJson.strikes ?? 0,
+            isBanned: profileJson.is_banned === true,
+          }
+        : moderated.data,
+      message: `User moderation action ${body.action} applied.`,
+    });
   } catch (error) {
     next(error);
   }
