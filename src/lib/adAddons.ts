@@ -33,7 +33,7 @@ export const AD_ADDON_CATALOG: Record<AdAddonId, AdAddonCatalogItem> = {
   x_channel_boost: {
     id: "x_channel_boost",
     label: "X account spotlight",
-    description: "Post from the official @RaidHive X account when your banner goes live (team fulfillment).",
+    description: "Post from the official @RaidHiveXYZ X account when your banner goes live (team fulfillment).",
     priceUsdc: 100,
     fulfillment: "manual",
   },
@@ -49,7 +49,7 @@ export const AD_ADDON_CATALOG: Record<AdAddonId, AdAddonCatalogItem> = {
   x_pin: {
     id: "x_pin",
     label: "Pin on X (24h)",
-    description: "Adds $100 — pin the @RaidHive spotlight post for 24 hours.",
+    description: "Adds $100 — pin the @RaidHiveXYZ spotlight post for 24 hours.",
     priceUsdc: 100,
     fulfillment: "manual",
     requires: ["x_channel_boost"],

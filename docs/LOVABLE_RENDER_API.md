@@ -28,6 +28,7 @@
 | Receipts | `GET /api/payouts/receipts?limit=50` (payouts + founder deposit txs) |
 | Signed-in verification pending | `GET /api/account/verification` → `{ status, flags, pending[] }` |
 | Founder flags | `GET /api/founders/flags` → social/wallet gates + `campaignsAwaitingDeposit` |
+| Official X (footer / links) | `GET /api/social` → `{ officialXUsername, officialXUrl }` (from Render `OFFICIAL_X_USERNAME`, no `@`) |
 
 ### Homepage ads (3 visible + 3 queue)
 
@@ -362,7 +363,7 @@ Failure (**400**): `{ "error": "…", "recovery": { "stillAwaitingDeposit": true
 
 | Flag | Set by |
 |------|--------|
-| `x_followed` | `POST /api/social/verify-x` — body `{}`. Optional community badge only. |
+| `x_followed` | Legacy flag (not set by current `verify-x`). Optional UI only — not a payout gate. |
 | `tg_joined` | `POST /api/social/verify-telegram` — **requires** [Telegram Login Widget](https://core.telegram.org/widgets/login) `authData` (signed proof). Body: `{ "telegramUserId": "<id>", "authData": { "id", "first_name", "auth_date", "hash", … } }`. ID-only spoofing is rejected. Optional onboarding, not a payout gate. |
 
 **Payout** (`POST /api/payouts/request`): requires linked **wallet**, sufficient **available USDC**, not banned, &lt; 3 strikes. No X follow or Telegram subscribe check.

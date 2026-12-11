@@ -90,6 +90,12 @@ end $$;
 
 -- -----------------------------------------------------------------------------
 -- 4) profiles: no anon; authenticated read/update own row only (trigger guards money)
+--
+-- Lovable direct client (intentional):
+--   SELECT own row | UPDATE x_username, wallet_address (+ display_name / notification_preferences OK)
+--   Storage: ad-banners uploads only
+--   No client writes to verification, Telegram, balances, strikes, RHIVE, etc. (trigger blocks those)
+-- Optional narrower SELECT: sql/profiles_client_column_grants.sql
 -- -----------------------------------------------------------------------------
 revoke all on table public.profiles from anon;
 revoke insert, delete on table public.profiles from authenticated;

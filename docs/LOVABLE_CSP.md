@@ -50,3 +50,5 @@ curl -sI https://www.raidhive.xyz/ | grep -i content-security
 ```
 
 In the browser: sign-in with X, browse home, leaderboard, book-banner modal, Telegram widget (when live), wallet connect — confirm **no CSP violations** in devtools.
+
+**Launch sequence:** ship **Report-Only** first → exercise the app + fix violations → ping backend/chat to re-check → only then duplicate the rule as enforcing `Content-Security-Policy`.
