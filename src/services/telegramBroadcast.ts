@@ -1,4 +1,5 @@
 import { config } from "../config.js";
+import { canonicalPublicOrigin } from "../lib/canonicalOrigin.js";
 
 export type InlineButton = { text: string; url: string };
 
@@ -9,9 +10,7 @@ type SendOptions = {
 };
 
 export function publicRaidhiveOrigin(): string {
-  const origin = config.FRONTEND_ORIGIN.replace(/\/$/, "");
-  if (/localhost|127\.0\.0\.1|lovable\.app/i.test(origin)) return "https://raidhive.xyz";
-  return origin;
+  return canonicalPublicOrigin();
 }
 
 export function raidCampaignUrl(campaignId: string): string {

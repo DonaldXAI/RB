@@ -3,25 +3,19 @@ import { z } from "zod";
 import {
   REFERRAL_DEPOSIT_RATE,
   REFERRAL_VEST_BONUS_USDC,
-  config,
   HttpError,
   parseBody,
   supabase,
   throwDb,
 } from "../config.js";
+import { canonicalPublicOrigin } from "../lib/canonicalOrigin.js";
 import { ensureProfileReferralCode, resolveReferrerUserId } from "../lib/referralCode.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 
 const router = Router();
 
-function referralShareOrigin(): string {
-  const origin = config.FRONTEND_ORIGIN.replace(/\/$/, "");
-  if (/localhost|127\.0\.0\.1|lovable\.app/i.test(origin)) return "https://raidhive.xyz";
-  return origin;
-}
-
 function buildReferralLink(code: string): string {
-  return `${referralShareOrigin()}/?ref=${encodeURIComponent(code)}`;
+  return `${canonicalPublicOrigin()}/?ref=${encodeURIComponent(code)}`;
 }
 
 const refToken = z.string().trim().min(1).max(64);

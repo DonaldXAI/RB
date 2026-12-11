@@ -36,20 +36,32 @@ router.get("/browse", publicCacheSeconds(30), async (req, res, next) => {
   try {
     const limit = browseLimit.parse(req.query.limit ?? 30);
     const includeEnded = String(req.query.includeEnded ?? "false").toLowerCase() === "true";
-    let query = supabase
+    const now = new Date().toISOString();
+    let listQuery = supabase
       .from("campaigns")
       .select(PUBLIC_CAMPAIGN_COLUMNS)
       .in("status", ["active", "paused"])
       .order("created_at", { ascending: false })
       .limit(limit);
+    let countQuery = supabase
+      .from("campaigns")
+      .select("id", { count: "exact", head: true })
+      .in("status", ["active", "paused"]);
     if (!includeEnded) {
-      query = query.gt("ends_at", new Date().toISOString());
+      listQuery = listQuery.gt("ends_at", now);
+      countQuery = countQuery.gt("ends_at", now);
     }
-    const rows = await query;
+    const [rows, counted] = await Promise.all([listQuery, countQuery]);
     if (rows.error) throwDb(rows.error, "browse campaigns");
+    if (counted.error) throwDb(counted.error, "count browse campaigns");
+    const total = counted.count ?? rows.data?.length ?? 0;
+    const campaigns = (rows.data ?? []).map((row) => mapPublicCampaign(row as Record<string, unknown>));
     res.json({
       ok: true,
-      campaigns: (rows.data ?? []).map((row) => mapPublicCampaign(row as Record<string, unknown>)),
+      limit,
+      total,
+      hasMore: total > campaigns.length,
+      campaigns,
     });
   } catch (error) {
     next(error);

@@ -6,15 +6,20 @@ import { publicCacheSeconds } from "../middleware/publicCache.js";
 const router = Router();
 
 const limits = z.object({
-  browseLimit: z.coerce.number().int().min(1).max(30).default(12),
-  leaderboardLimit: z.coerce.number().int().min(1).max(25).default(10),
+  /** 0 = omit browse (use GET /api/campaigns/browse for 12 → 50 two-phase). */
+  browseLimit: z.coerce.number().int().min(0).max(50).default(0),
+  leaderboardLimit: z.coerce.number().int().min(0).max(50).default(0),
+  includeCategories: z
+    .union([z.literal("true"), z.literal("false"), z.literal("1"), z.literal("0")])
+    .optional()
+    .transform((v) => v === "true" || v === "1" || v === undefined),
 });
 
 /** One round-trip for homepage critical path (browse + banners + activity preview + leaderboard). */
 router.get("/bootstrap", publicCacheSeconds(30), async (req, res, next) => {
   try {
-    const { browseLimit, leaderboardLimit } = limits.parse(req.query);
-    const payload = await loadHomeBootstrap({ browseLimit, leaderboardLimit });
+    const { browseLimit, leaderboardLimit, includeCategories } = limits.parse(req.query);
+    const payload = await loadHomeBootstrap({ browseLimit, leaderboardLimit, includeCategories });
     res.json(payload);
   } catch (error) {
     next(error);
