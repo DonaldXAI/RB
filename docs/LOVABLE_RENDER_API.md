@@ -42,8 +42,9 @@
 | **Statuses** | API: `reserved` (15m hold), **`scheduled`** (paid, future start), `queued` (paid, waiting for a visible slot), `active`, `completed`… — **`booked` is not stored**; use `reserved` or `uiPhase` on `GET /api/ads/my-ads` |
 | `POST /api/ads/reserve` | Auth: `{ startDate: "YYYY-MM-DD", addons?: string[] }` — **15 min** hold; `totalUsdc` |
 | `POST /api/ads/book` | Auth: same `startDate` + creative + `txSignature` — banner runs **24h from midnight UTC** on that day |
-| `POST /api/ads/:id/impression` | Count view (visible ads only in UI) |
-| `GET /api/ads/:id/click` | Redirect + click count |
+| `POST /api/ads/:id/impression` | Count view — backend only increments **`active`** bookings (~12/min/IP) |
+| `GET /api/click-links/:bookingId` | **Canonical ad click** — JSON `{ ok, targetUrl, clicks }` then client navigates (~24/min/IP) |
+| `POST /api/ads/clicks`, `POST /api/ads/:id/click` | **410** — migrate to click-links |
 
 **UI:** Spaces **01–03** = live banners (`visible[]`). **04–06** = queued (`queue[]`). Grey **booked**, highlight **available**. User does not pick a slot number — next opening is automatic after reserve + pay. Upload banner to storage → `imageUrl` (https). Map project name → `headline`.
 
@@ -362,7 +363,7 @@ Failure (**400**): `{ "error": "…", "recovery": { "stillAwaitingDeposit": true
 | Flag | Set by |
 |------|--------|
 | `x_followed` | `POST /api/social/verify-x` — body `{}`. Optional community badge only. |
-| `tg_joined` | `POST /api/social/verify-telegram` — optional; Telegram channel onboarding, not a payout gate. |
+| `tg_joined` | `POST /api/social/verify-telegram` — **requires** [Telegram Login Widget](https://core.telegram.org/widgets/login) `authData` (signed proof). Body: `{ "telegramUserId": "<id>", "authData": { "id", "first_name", "auth_date", "hash", … } }`. ID-only spoofing is rejected. Optional onboarding, not a payout gate. |
 
 **Payout** (`POST /api/payouts/request`): requires linked **wallet**, sufficient **available USDC**, not banned, &lt; 3 strikes. No X follow or Telegram subscribe check.
 

@@ -37,7 +37,8 @@ import {
 } from "../lib/adScheduling.js";
 import { afterAdBannerBooked } from "../services/adBannerPromo.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
-import { adsActionLimiter, adsBookLimiter } from "../middleware/rateLimits.js";
+import { bumpAdStat } from "../lib/adStats.js";
+import { adsBookLimiter, adsClickLimiter, adsImpressionLimiter } from "../middleware/rateLimits.js";
 import { rhiveAdPriceUsdc } from "../lib/rhiveTier.js";
 import { verifyUsdcTransfer } from "../services/helius.js";
 import { getRhivePerksContext } from "../services/rhiveProfile.js";
@@ -252,24 +253,10 @@ router.post("/reserve", requireUser, adsBookLimiter, async (req, res, next) => {
   }
 });
 
-router.post("/clicks", adsActionLimiter, async (req, res, next) => {
-  try {
-    const body = parseBody(
-      z
-        .object({
-          id: bookingId.optional(),
-          bookingId: bookingId.optional(),
-        })
-        .refine((value) => Boolean(value.id ?? value.bookingId), { message: "id is required" }),
-      req.body,
-    );
-    const id = (body.bookingId ?? body.id)!;
-    const bumped = await supabase.rpc("bump_ad_stat", { p_id: id, p_field: "clicks" });
-    if (bumped.error) throwDb(bumped.error, "count click");
-    res.json({ ok: true, clicks: bumped.data });
-  } catch (error) {
-    next(error);
-  }
+router.post("/clicks", adsClickLimiter, async (_req, res) => {
+  res.status(410).json({
+    error: "Use GET /api/click-links/:bookingId for ad clicks (live banners only).",
+  });
 });
 
 router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
@@ -349,44 +336,33 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
   }
 });
 
-router.get("/:id/click", adsActionLimiter, async (req, res, next) => {
+router.get("/:id/click", adsClickLimiter, async (req, res, next) => {
   try {
     const id = parseParams(bookingId, req.params.id);
-    const row = await supabase
-      .from("ad_banner_bookings")
-      .select("id, target_url, status")
-      .eq("id", id)
-      .maybeSingle();
-    if (row.error) throwDb(row.error, "load ad");
+    const clicks = await bumpAdStat(id, "clicks");
+    const row = await supabase.from("ad_banner_bookings").select("target_url").eq("id", id).maybeSingle();
+    if (row.error) throwDb(row.error, "load ad target");
     if (!row.data?.target_url) throw new HttpError(404, "Ad not found");
-    const bumped = await supabase.rpc("bump_ad_stat", { p_id: id, p_field: "clicks" });
-    if (bumped.error) throwDb(bumped.error, "count click");
-    res.json({ ok: true, url: row.data.target_url, targetUrl: row.data.target_url, clicks: bumped.data });
+    res.json({ ok: true, url: row.data.target_url, targetUrl: row.data.target_url, clicks });
   } catch (error) {
     next(error);
   }
 });
 
-router.post("/:id/impression", adsActionLimiter, async (req, res, next) => {
+router.post("/:id/impression", adsImpressionLimiter, async (req, res, next) => {
   try {
     const id = parseParams(bookingId, req.params.id);
-    const bumped = await supabase.rpc("bump_ad_stat", { p_id: id, p_field: "impressions" });
-    if (bumped.error) throwDb(bumped.error, "count impression");
-    res.json({ ok: true, impressions: bumped.data });
+    const impressions = await bumpAdStat(id, "impressions");
+    res.json({ ok: true, impressions });
   } catch (error) {
     next(error);
   }
 });
 
-router.post("/:id/click", adsActionLimiter, async (req, res, next) => {
-  try {
-    const id = parseParams(bookingId, req.params.id);
-    const bumped = await supabase.rpc("bump_ad_stat", { p_id: id, p_field: "clicks" });
-    if (bumped.error) throwDb(bumped.error, "count click");
-    res.json({ ok: true, clicks: bumped.data });
-  } catch (error) {
-    next(error);
-  }
+router.post("/:id/click", adsClickLimiter, async (req, res) => {
+  res.status(410).json({
+    error: "Use GET /api/click-links/:bookingId for ad clicks.",
+  });
 });
 
 export default router;

@@ -22,10 +22,16 @@ const router = Router();
 const walletParam = z.string().trim().min(32).max(64);
 
 router.get("/config", (_req, res) => {
+  const tiersEnabled = config.rhiveTiersEnabled;
   res.json({
     ok: true,
     rhive: {
-      tiersEnabled: config.rhiveTiersEnabled,
+      tiersEnabled,
+      /** `live` when mint is configured on Render; otherwise perks and sync stay off. */
+      status: tiersEnabled ? "live" : "coming_soon",
+      disabledReason: tiersEnabled
+        ? null
+        : "RHIVE_MINT_ADDRESS is not set on the API server (expected until token CA is live).",
       mint: config.RHIVE_MINT_ADDRESS ?? null,
       silverUsd: config.RHIVE_SILVER_USD,
       goldUsd: config.RHIVE_GOLD_USD,

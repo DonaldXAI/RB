@@ -207,7 +207,19 @@ Signed-in onboarding (includes raider eligibility):
 | `link_wallet` | Update profile `wallet_address` (required for payout) |
 | `complete_eligibility` | `POST /api/eligibility/verify` `{}` |
 
-Optional (not payout gates): `POST /api/social/verify-x`, `POST /api/social/verify-telegram`
+Optional (not payout gates): `POST /api/social/verify-x` `{}`, `POST /api/social/verify-telegram` with Login Widget proof:
+
+```json
+{
+  "telegramUserId": "123456789",
+  "authData": {
+    "id": 123456789,
+    "first_name": "Alice",
+    "auth_date": 1733923200,
+    "hash": "…from widget…"
+  }
+}
+```
 
 Use **`GET /api/founders/flags`** for founder-only UI (skip `complete_eligibility`).  
 Use **`GET /api/account/verification`** for raider onboarding.

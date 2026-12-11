@@ -831,12 +831,12 @@ begin
   if p_field = 'impressions' then
     update public.ad_banner_bookings
     set impressions = impressions + 1
-    where id = p_id
+    where id = p_id and status = 'active'
     returning impressions into total;
   elsif p_field = 'clicks' then
     update public.ad_banner_bookings
     set clicks = clicks + 1
-    where id = p_id
+    where id = p_id and status = 'active'
     returning clicks into total;
   else
     raise exception 'BAD_FIELD';

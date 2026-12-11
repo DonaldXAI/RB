@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import cron from "node-cron";
+import { sanitizeClientRecovery } from "./lib/clientSafeErrors.js";
 import { allowedOriginsSet, CORS_ALLOWED_HEADERS } from "./corsPolicy.js";
 import { AD_VISIBLE_SLOT_COUNT, config, HttpError, REFERRAL_VEST_BONUS_USDC, supabase } from "./config.js";
 import accountRouter from "./routes/account.js";
@@ -100,8 +101,9 @@ app.use((_req, res) => {
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (error instanceof HttpError) {
     if (!res.headersSent) {
-      const body: { error: string; recovery?: unknown } = { error: error.message };
-      if (error.details !== undefined) body.recovery = error.details;
+      const body: { error: string; recovery?: Record<string, unknown> } = { error: error.message };
+      const recovery = sanitizeClientRecovery(error.details);
+      if (recovery) body.recovery = recovery;
       res.status(error.status).json(body);
     }
     return;

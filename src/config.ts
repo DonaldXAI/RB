@@ -282,17 +282,10 @@ export function throwDb(error: { message: string; code?: string }, scope: string
     (msg.includes("column") && msg.includes("does not exist")) ||
     msg.includes("could not find the")
   ) {
-    const columnHint = error.message.replace(/\s+/g, " ").slice(0, 160);
-    throw new HttpError(
-      503,
-      `Database schema is out of date (${columnHint}). Run pending files in sql/SQL_RUN_ORDER.md — commonly profiles_eligibility_badge.sql, notification_preferences.sql, bounty_compliance_overhaul.sql, campaign_admin_compliance_review.sql.`,
-    );
+    throw new HttpError(503, "Service temporarily unavailable. Try again later.");
   }
   if (msg === "forbidden" || (msg.includes("forbidden") && !msg.includes("origin"))) {
-    throw new HttpError(
-      503,
-      "Profile update blocked by database trigger. Run sql/fix_profiles_trigger_service_role.sql in Supabase.",
-    );
+    throw new HttpError(503, "Service temporarily unavailable. Try again later.");
   }
   if (error.code === "23505") {
     if (error.message.includes("submissions_campaign_raider")) {

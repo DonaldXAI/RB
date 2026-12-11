@@ -56,16 +56,16 @@ router.post("/verify-telegram", socialVerifyLimiter, async (req, res, next) => {
     const body = parseBody(
       z.object({
         telegramUserId: z.union([z.string().regex(/^\d+$/), z.number().int().positive()]),
-        authData: z.record(telegramAuthField).optional(),
+        authData: z.record(telegramAuthField),
       }),
       req.body,
     );
 
     const telegramUserId = String(body.telegramUserId);
-    if (body.authData) {
-      const authId = String(body.authData.id ?? "");
-      if (authId !== telegramUserId) throw new HttpError(400, "Telegram login data does not match");
-      if (!verifyTelegramLoginWidget(body.authData)) throw new HttpError(400, "Telegram login data is invalid");
+    const authId = String(body.authData.id ?? "");
+    if (authId !== telegramUserId) throw new HttpError(400, "Telegram login data does not match");
+    if (!verifyTelegramLoginWidget(body.authData)) {
+      throw new HttpError(400, "Telegram login data is invalid or expired");
     }
 
     const joined = await verifyChannelMembership(telegramUserId);

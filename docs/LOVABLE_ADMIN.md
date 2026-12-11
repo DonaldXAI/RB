@@ -18,7 +18,8 @@ Render CORS already allows those Lovable origins plus www — the admin **API** 
 | Headers | `x-admin-wallet`, **`x-admin-message`** (base64url UTF-8), **`x-admin-message-encoding: base64url`**, `x-admin-signature` (base58), **`x-admin-nonce`** (single-use), `x-admin-timestamp` |
 | Verify | `signMessage(bytes)` then `bs58.encode(signature)`. **No Bearer.** Same header set cannot be replayed (nonce consumed once; `Request` line must match the call). |
 | Smoke test | Sign for `GET /api/admin/payouts?status=queued&limit=1` → 200 `{ ok, payouts }` |
-| Wallet UX | Phantom may prompt per request (or batch-sign in code). TTL ~3 min on `Issued At`; expired → new signature. |
+| Wallet UX | **Sign each API call** (new nonce + `Request` line). Sequential `adminFetch` is fine — only one Phantom prompt at a time. TTL ~3 min on `Issued At`. |
+| Client drift | **All** admin surfaces (main `/admin` tabs **and** any legacy **treasury payout** screen) must share the same `adminFetch` — not the old single-line message without `Request:` / base64url. |
 
 ## Step 2 — Compliance queue
 

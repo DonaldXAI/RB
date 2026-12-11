@@ -28,6 +28,7 @@ import {
   type AdminAdBookingRow,
 } from "../lib/adminAd.js";
 import { AD_ADDON_CATALOG, type AdAddonId } from "../lib/adAddons.js";
+import { safeOnChainVerifyError } from "../lib/clientSafeErrors.js";
 import { bountyDraftFromStoredCampaign, validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 
 const router = Router();
@@ -216,10 +217,10 @@ router.post("/payouts/confirm", async (req, res, next) => {
     });
     const transfer = await verifyBatchPayoutTx(body.payoutTxHash, expectedTransfers);
     if (!transfer.verified) {
-      throw new HttpError(400, transfer.error ?? "Payout transaction could not be verified", {
-        payoutTxHash: body.payoutTxHash,
-        requestIds,
-      });
+      throw new HttpError(
+        400,
+        safeOnChainVerifyError(transfer.error, "Payout transaction could not be verified"),
+      );
     }
 
     const confirmed = await supabase.rpc("confirm_payout_batch", {

@@ -43,6 +43,20 @@ export const adsActionLimiter = limiter({
   keyGenerator: (req) => req.ip ?? "unknown",
 });
 
+/** Homepage banner impressions — live slot only; tight per-IP cap. */
+export const adsImpressionLimiter = limiter({
+  windowMs: 60 * 1000,
+  limit: 12,
+  keyGenerator: (req) => `ad-imp:${req.ip ?? "unknown"}`,
+});
+
+/** Outbound ad clicks via click-links / redirect helpers. */
+export const adsClickLimiter = limiter({
+  windowMs: 60 * 1000,
+  limit: 24,
+  keyGenerator: (req) => `ad-clk:${req.ip ?? "unknown"}`,
+});
+
 export const adsBookLimiter = limiter({
   windowMs: 60 * 1000,
   limit: 5,

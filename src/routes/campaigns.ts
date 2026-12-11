@@ -16,6 +16,7 @@ import {
   throwDb,
 } from "../config.js";
 import type { BountyCategory } from "../lib/bountyCategories.js";
+import { safeOnChainVerifyError } from "../lib/clientSafeErrors.js";
 import {
   buildCampaignDepositInstructions,
   inspectDepositTransaction,
@@ -718,11 +719,13 @@ function depositVerifyRecovery(
   };
 }
 
+const DEPOSIT_VERIFY_FALLBACK = "Deposit transaction could not be verified";
+
 function depositCheckFailed(
   reason: string,
   recovery?: Record<string, unknown>,
 ): never {
-  throw new HttpError(400, reason, recovery);
+  throw new HttpError(400, safeOnChainVerifyError(reason, DEPOSIT_VERIFY_FALLBACK), recovery);
 }
 
 router.post("/verify-deposit", async (req, res, next) => {
@@ -763,10 +766,7 @@ router.post("/verify-deposit", async (req, res, next) => {
         true,
       );
       if (!depositLeg.verified) {
-        depositCheckFailed(
-          depositLeg.error ?? "Escrow transfer could not be verified",
-          depositVerifyRecovery(campaign, fees, body),
-        );
+        depositCheckFailed(depositLeg.error ?? DEPOSIT_VERIFY_FALLBACK, depositVerifyRecovery(campaign, fees, body));
       }
       if (!depositLeg.senderWallet) {
         depositCheckFailed("Sender wallet could not be determined", depositVerifyRecovery(campaign, fees, body));
@@ -792,7 +792,7 @@ router.post("/verify-deposit", async (req, res, next) => {
       );
       if (!revenueLeg.verified) {
         depositCheckFailed(
-          revenueLeg.error ?? "Revenue transfer could not be verified",
+          safeOnChainVerifyError(revenueLeg.error, "Revenue transfer could not be verified"),
           depositVerifyRecovery(campaign, fees, body),
         );
       }
@@ -818,10 +818,7 @@ router.post("/verify-deposit", async (req, res, next) => {
         true,
       );
       if (!depositLeg.verified) {
-        depositCheckFailed(
-          depositLeg.error ?? "Escrow transfer could not be verified",
-          depositVerifyRecovery(campaign, fees, body),
-        );
+        depositCheckFailed(depositLeg.error ?? DEPOSIT_VERIFY_FALLBACK, depositVerifyRecovery(campaign, fees, body));
       }
       if (!depositLeg.senderWallet) {
         depositCheckFailed("Sender wallet could not be determined", depositVerifyRecovery(campaign, fees, body));
@@ -842,7 +839,7 @@ router.post("/verify-deposit", async (req, res, next) => {
         );
         if (!revenueLeg.verified) {
           depositCheckFailed(
-            revenueLeg.error ?? "Revenue transfer could not be verified",
+            safeOnChainVerifyError(revenueLeg.error, "Revenue transfer could not be verified"),
             {
               ...depositVerifyRecovery(campaign, fees, body),
               hint: "One-tx pay: submit only deposit_tx_hash. If revenue was a separate tx, include revenue_tx_hash.",
