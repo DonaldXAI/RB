@@ -1,0 +1,51 @@
+# RaidHive admin — Lovable build plan
+
+**API base:** `VITE_API_URL` (Render).  
+**Auth:** Escrow-wallet **SIWS only** on `/api/admin/*` (never Supabase Bearer).
+
+## Step 1 — Shell + SIWS (this sprint)
+
+| Item | Detail |
+|------|--------|
+| Route | `/admin` (hidden link ok; no public nav required) |
+| Config | `GET /api/admin/auth/config` (no auth) → `escrowWallet`, `auth.ttlMs`, header names, `signInMessageFormat` |
+| Wallet | Connect Solana wallet; **only** `escrowWallet` may use admin |
+| Sign | Build message from format; `nonce` = 16+ char url-safe random; `Issued At` = same instant as `x-admin-timestamp` header (ISO) |
+| Headers | Every admin request: `x-admin-wallet`, `x-admin-message`, `x-admin-signature` (base58), `x-admin-nonce`, `x-admin-timestamp` |
+| Smoke test | `GET /api/admin/payouts?status=queued&limit=5` |
+| Session | Re-sign when 401/403 or after ~3 min; store signature in memory only |
+
+## Step 2 — Compliance queue
+
+`GET /api/admin/campaigns?status=pending_admin_review`  
+`POST /api/admin/campaigns/compliance-review` — `{ campaignId, decision: "approve"|"reject", reason? }` (reason required on reject)
+
+## Step 3 — Payouts
+
+`GET /api/admin/payouts?status=queued`  
+`POST /api/admin/payouts/confirm` — `{ requestIds[], payoutTxHash }` (on-chain batch verified)  
+`POST /api/admin/payouts/reject` — `{ requestId, rejectionReason, refundBalance }`
+
+## Step 4 — Submissions + users
+
+`GET /api/admin/submissions`  
+`POST /api/admin/submissions/override` — `{ submissionId, decision: "approve"|"reject_strike", reason }`  
+`GET /api/admin/users?q=`  
+`POST /api/admin/users/moderate` — `{ userId, action: "add_strike"|"reset_strikes"|"ban"|"unban" }`
+
+## Step 5 — Campaigns + ads
+
+`POST /api/admin/campaigns/status` — `{ campaignId, status: "active"|"paused"|"hidden" }`  
+`GET /api/admin/ads/fulfillment`  
+`PATCH /api/admin/ads/:id/fulfillment` — `{ addonId, status: "completed"|"skipped" }`  
+`POST /api/admin/ads/:id/takedown`
+
+## Step 6 — $RHIVE buyback (optional)
+
+`GET /api/admin/rhive/revenue-summary?periodStart=&periodEnd=`  
+`POST /api/admin/rhive/buyback-receipt`  
+`POST /api/admin/rhive/buyback-receipt/:id/broadcast`
+
+---
+
+Errors: `{ "error": "message" }`. Render env must have `ESCROW_WALLET_ADDRESS` matching the wallet you sign with.

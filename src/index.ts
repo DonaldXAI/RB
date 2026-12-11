@@ -10,6 +10,7 @@ import activityRouter from "./routes/activity.js";
 import leaderboardRouter from "./routes/leaderboard.js";
 import referralsRouter from "./routes/referrals.js";
 import adminRouter from "./routes/admin.js";
+import adminPublicRouter from "./routes/adminPublic.js";
 import adsRouter from "./routes/ads.js";
 import clickLinksRouter from "./routes/clickLinks.js";
 import eligibilityRouter from "./routes/eligibility.js";
@@ -89,6 +90,7 @@ app.use("/api/reputation", reputationRouter);
 app.use("/api/rhive", rhiveRouter);
 app.use("/api/projects", projectsRouter);
 app.use("/api/click-links", clickLinksRouter);
+app.use("/api/admin", adminPublicRouter);
 app.use("/api/admin", adminLimiter, adminRouter);
 
 app.use((_req, res) => {
