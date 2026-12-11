@@ -45,6 +45,9 @@ import { getRhivePerksContext } from "../services/rhiveProfile.js";
 
 const router = Router();
 
+const AD_CLICK_GONE =
+  "Use GET /api/click-links/:bookingId for ad clicks (live banners only).";
+
 const httpsUrl = z
   .string()
   .url()
@@ -253,10 +256,8 @@ router.post("/reserve", requireUser, adsBookLimiter, async (req, res, next) => {
   }
 });
 
-router.post("/clicks", adsClickLimiter, async (_req, res) => {
-  res.status(410).json({
-    error: "Use GET /api/click-links/:bookingId for ad clicks (live banners only).",
-  });
+router.post("/clicks", adsClickLimiter, (_req, res) => {
+  res.status(410).json({ error: AD_CLICK_GONE });
 });
 
 router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
@@ -336,17 +337,8 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
   }
 });
 
-router.get("/:id/click", adsClickLimiter, async (req, res, next) => {
-  try {
-    const id = parseParams(bookingId, req.params.id);
-    const clicks = await bumpAdStat(id, "clicks");
-    const row = await supabase.from("ad_banner_bookings").select("target_url").eq("id", id).maybeSingle();
-    if (row.error) throwDb(row.error, "load ad target");
-    if (!row.data?.target_url) throw new HttpError(404, "Ad not found");
-    res.json({ ok: true, url: row.data.target_url, targetUrl: row.data.target_url, clicks });
-  } catch (error) {
-    next(error);
-  }
+router.get("/:id/click", adsClickLimiter, (_req, res) => {
+  res.status(410).json({ error: AD_CLICK_GONE });
 });
 
 router.post("/:id/impression", adsImpressionLimiter, async (req, res, next) => {
@@ -359,10 +351,8 @@ router.post("/:id/impression", adsImpressionLimiter, async (req, res, next) => {
   }
 });
 
-router.post("/:id/click", adsClickLimiter, async (req, res) => {
-  res.status(410).json({
-    error: "Use GET /api/click-links/:bookingId for ad clicks.",
-  });
+router.post("/:id/click", adsClickLimiter, (_req, res) => {
+  res.status(410).json({ error: AD_CLICK_GONE });
 });
 
 export default router;

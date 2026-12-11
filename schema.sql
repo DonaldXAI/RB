@@ -820,13 +820,13 @@ begin
 end;
 $$;
 
-create or replace function public.bump_ad_stat(p_id uuid, p_field text) returns integer
+create or replace function public.bump_ad_stat(p_id uuid, p_field text) returns bigint
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
-  total integer;
+  total bigint;
 begin
   if p_field = 'impressions' then
     update public.ad_banner_bookings

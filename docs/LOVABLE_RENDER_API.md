@@ -44,7 +44,7 @@
 | `POST /api/ads/book` | Auth: same `startDate` + creative + `txSignature` — banner runs **24h from midnight UTC** on that day |
 | `POST /api/ads/:id/impression` | Count view — backend only increments **`active`** bookings (~12/min/IP) |
 | `GET /api/click-links/:bookingId` | **Canonical ad click** — JSON `{ ok, targetUrl, clicks }` then client navigates (~24/min/IP) |
-| `POST /api/ads/clicks`, `POST /api/ads/:id/click` | **410** — migrate to click-links |
+| `POST /api/ads/clicks`, `GET`/`POST /api/ads/:id/click` | **410** — use click-links only |
 
 **UI:** Spaces **01–03** = live banners (`visible[]`). **04–06** = queued (`queue[]`). Grey **booked**, highlight **available**. User does not pick a slot number — next opening is automatic after reserve + pay. Upload banner to storage → `imageUrl` (https). Map project name → `headline`.
 
