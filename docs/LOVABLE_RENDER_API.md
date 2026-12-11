@@ -453,7 +453,14 @@ Reputation and eligibility responses include `xBadgeType`, `raidHiveVerified`, a
 **Preferred paths:** `POST /api/bounties/submit` · `POST /api/bounties/resubmit`  
 **Aliases (same handler):** `POST /api/raids/submit` · `POST /api/raids/resubmit`
 
-**Auth:** Bearer required. Profile must have `x_username`. One active submission per campaign; **resubmit** replaces a **rejected** row only.
+**Auth:** Bearer required. Before grading (403 if missing):
+
+- `x_username` set
+- **`verification_status === "verified"`** and **`is_crypto_verified === true`** (`POST /api/eligibility/verify`)
+- **Creator rules** accepted for current version (`POST /api/account/creator-rules`)
+- Campaign **`minFollowers`**: profile `x_followers` must meet or exceed (when &gt; 0)
+
+One active submission per campaign; **resubmit** replaces a **rejected** row only (same gates).
 
 **Category list:** `GET /api/bounties/categories` → `{ ok, categories: [{ id, label, mayUseXPost, urlOptional, minUsdcPerApproval, defaultUsdcPerApproval }] }`.
 

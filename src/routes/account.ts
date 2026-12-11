@@ -2,25 +2,13 @@ import { Router } from "express";
 import { z } from "zod";
 import { HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { buildProfileBadges } from "../lib/badges.js";
+import { CREATOR_RULES_VERSION, readCreatorRules } from "../lib/creatorRules.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 
 const router = Router();
 router.use(requireUser);
 
-/** Bump when creator terms / rules change — clients must re-accept. */
-export const CREATOR_RULES_VERSION = "2025-12-10";
-
-function readCreatorRules(notes: Record<string, unknown>): {
-  accepted: boolean;
-  acceptedAt: string | null;
-  version: string | null;
-} {
-  const acceptedAt =
-    typeof notes.creatorRulesAcceptedAt === "string" ? notes.creatorRulesAcceptedAt : null;
-  const version = typeof notes.creatorRulesVersion === "string" ? notes.creatorRulesVersion : null;
-  const accepted = Boolean(acceptedAt && version === CREATOR_RULES_VERSION);
-  return { accepted, acceptedAt, version };
-}
+export { CREATOR_RULES_VERSION };
 
 function walletValid(address: string | null | undefined): boolean {
   const trimmed = address?.trim();

@@ -26,6 +26,7 @@ import {
   submissionResubmitEligible,
   xPostPolicyLabel,
 } from "../lib/bountySubmissionPolicy.js";
+import { assertRaiderCanSubmitWork } from "../lib/raiderSubmitGates.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { bountiesSubmitLimiter } from "../middleware/rateLimits.js";
 import { publicCacheSeconds } from "../middleware/publicCache.js";
@@ -88,7 +89,9 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
 
     const profileResult = await supabase
       .from("profiles")
-      .select("x_username, badge_multiplier")
+      .select(
+        "x_username, badge_multiplier, x_followers, verification_status, is_crypto_verified, ai_verification_notes",
+      )
       .eq("id", user.id)
       .maybeSingle();
     if (profileResult.error) throwDb(profileResult.error, "load creator profile");
@@ -128,6 +131,8 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
     if (!campaign) throw new HttpError(404, "Bounty not found");
     if (campaign.status !== "active") throw new HttpError(409, "Bounty is not active");
     if (Date.parse(campaign.ends_at) <= Date.now()) throw new HttpError(409, "Bounty has ended");
+
+    assertRaiderCanSubmitWork(profileResult.data ?? {}, campaign);
 
     const rhiveCtx = await getRhivePerksContext(user.id);
     if (rhiveCtx.perksActive && rhiveCtx.activeTier) {
