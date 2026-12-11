@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import {
   asUsdc,
+  assertWalletAddress,
   clientIp,
   config,
   GAS_FEE_USDC,
@@ -15,7 +16,11 @@ import {
   throwDb,
 } from "../config.js";
 import type { BountyCategory } from "../lib/bountyCategories.js";
-import { buildCampaignDepositInstructions, inspectDepositTransaction } from "../lib/campaignDeposit.js";
+import {
+  buildCampaignDepositInstructions,
+  inspectDepositTransaction,
+  loadFounderLinkedWallet,
+} from "../lib/campaignDeposit.js";
 import { mapPublicCampaign, PUBLIC_CAMPAIGN_COLUMNS } from "../lib/campaignPublic.js";
 import { validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
@@ -524,9 +529,13 @@ router.get("/:campaignId/deposit", async (req, res, next) => {
     const campaign = await ownedCampaign(user.id, campaignId);
     const founderCtx = await getRhivePerksContext(user.id);
     const founderTier: RhiveTier = founderCtx.activeTier ?? "starter";
-    const depositInstructions = buildCampaignDepositInstructions(campaign, founderTier);
+    const founderWalletAddress = await loadFounderLinkedWallet(user.id);
+    const depositInstructions = buildCampaignDepositInstructions(campaign, founderTier, {
+      founderWalletAddress,
+    });
     res.json({
       ok: true,
+      founderWalletAddress,
       /** Preferred — same shape as founders/performance `depositInstructions`. */
       depositInstructions,
       /** Flat alias for older clients (same fields as depositInstructions). */
@@ -610,6 +619,24 @@ async function assertSignatureUnused(signature: string): Promise<void> {
   const { data, error } = await supabase.from("used_transactions").select("signature").eq("signature", signature).maybeSingle();
   if (error) throwDb(error, "check transaction");
   if (data) throw new HttpError(409, "Transaction signature was already used");
+}
+
+/** Prevents another founder from activating a pool with someone else's on-chain payment. */
+async function assertDepositSenderMatchesFounder(founderId: string, senderWallet: string): Promise<void> {
+  const linked = await loadFounderLinkedWallet(founderId);
+  if (!linked) {
+    throw new HttpError(
+      400,
+      "Link your Solana payout wallet on Creator Dashboard before verifying this deposit.",
+    );
+  }
+  const sender = assertWalletAddress(senderWallet);
+  if (sender !== linked) {
+    throw new HttpError(
+      403,
+      "This deposit was not sent from your linked payout wallet. Send USDC from that wallet or update it on Creator Dashboard first.",
+    );
+  }
 }
 
 function assertEndedWithBudget(campaign: Campaign): void {
@@ -831,6 +858,11 @@ router.post("/verify-deposit", async (req, res, next) => {
       }
       senderWallet = depositLeg.senderWallet;
     }
+
+    if (!senderWallet) {
+      depositCheckFailed("Sender wallet could not be determined", depositVerifyRecovery(campaign, fees, body));
+    }
+    await assertDepositSenderMatchesFounder(user.id, senderWallet);
 
     const activated = await supabase.rpc("activate_campaign_deposit", {
       p_campaign_id: campaign.id,

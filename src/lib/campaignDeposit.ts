@@ -1,4 +1,12 @@
-import { asUsdc, config, MAINNET_USDC_MINT, recalculateCampaignDepositFees } from "../config.js";
+import {
+  asUsdc,
+  assertWalletAddress,
+  config,
+  MAINNET_USDC_MINT,
+  recalculateCampaignDepositFees,
+  supabase,
+  throwDb,
+} from "../config.js";
 import type { RhiveTier } from "./rhiveTier.js";
 import { verifyUsdcCredit } from "../services/helius.js";
 
@@ -44,9 +52,18 @@ type CampaignDepositRow = {
   bundle_boost_fee_usdc?: unknown;
 };
 
+export async function loadFounderLinkedWallet(founderId: string): Promise<string | null> {
+  const { data, error } = await supabase.from("profiles").select("wallet_address").eq("id", founderId).maybeSingle();
+  if (error) throwDb(error, "load founder wallet");
+  const raw = data?.wallet_address;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  return assertWalletAddress(raw);
+}
+
 export function buildCampaignDepositInstructions(
   campaign: CampaignDepositRow,
   founderTier: RhiveTier,
+  options?: { founderWalletAddress?: string | null },
 ): CampaignDepositInstructions {
   const status = String(campaign.status ?? "");
   const base = {
@@ -94,6 +111,27 @@ export function buildCampaignDepositInstructions(
 
   const fees = recalculateCampaignDepositFees(campaign, founderTier);
   const revenueUsdc = asUsdc(fees.revenueUsdc);
+  const founderWalletAddress = options?.founderWalletAddress?.trim() ?? "";
+  if (!founderWalletAddress) {
+    return {
+      ...base,
+      canDeposit: false,
+      message:
+        "Link your Solana payout wallet on Creator Dashboard before sending USDC or verifying a deposit.",
+      deposit: {
+        escrowUsdc: asUsdc(fees.escrowUsdc),
+        revenueUsdc,
+        platformFeeUsdc: asUsdc(fees.platformFeeUsdc),
+        boostFeeUsdc: asUsdc(fees.boostFeeUsdc),
+      },
+      payment: {
+        singleTransaction: true,
+        splitTransactions: revenueUsdc > 0,
+      },
+      verify: base.verify,
+    };
+  }
+
   return {
     ...base,
     canDeposit: true,

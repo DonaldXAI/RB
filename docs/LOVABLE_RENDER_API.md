@@ -51,7 +51,9 @@
 
 **SQL (once):** `sql/profiles_rhive_tier.sql` in Supabase.
 
-**Render env (at token launch):** `RHIVE_MINT_ADDRESS`, optional `RHIVE_SILVER_USD=50`, `RHIVE_GOLD_USD=250`. Until mint is set, tier perks are **off** (starter behavior).
+**Render env (at token launch):** `RHIVE_MINT_ADDRESS`, optional `RHIVE_SILVER_USD=50`, `RHIVE_GOLD_USD=250`. Until mint is set, `GET /api/rhive/config` returns `tiersEnabled: false`, `status: "coming_soon"`, and `disabledReason` — **normal today**, not a bug.
+
+**Lovable:** Gate all $RHIVE UI (sync, perks enable, tier badges, discounted ads, pool timers) on `rhive.tiersEnabled === true` from `/api/rhive/config`. When false, hide or show “coming soon” and do not call `POST /api/rhive/sync` or perks routes (they return **503**).
 
 **Optional for users:** $RHIVE does **not** replace eligibility or X pay badge payouts. X/Telegram social verifies are optional (not payout gates). Checking tier is optional (`POST /api/rhive/sync`). **Perks apply only after** `POST /api/rhive/perks/enable` (wallet on profile). Without opt-in, raids behave as before (X `badge_multiplier` only, no pool timers, full founder/ad fees).
 
@@ -315,7 +317,7 @@ There is **no** `POST /api/wallet/link`.
 |------|----------|
 | **Profile payout wallet** | Authenticated user updates own `profiles.wallet_address` (Solana public base58). Unique across profiles → duplicate returns **409** `"That wallet is already linked to another profile"`. |
 | **Eligibility** | `POST /api/eligibility/verify` checks wallet via checklist item `id: "wallet"`. |
-| **Founder deposit** | `POST /api/campaigns/verify-deposit` may set `wallet_address = coalesce(existing, deposit_sender_wallet)`. |
+| **Founder deposit** | Founder must **link payout wallet** on Creator Dashboard first. `verify-deposit` requires on-chain **sender = profiles.wallet_address** (blocks tx-hash front-running). |
 | **Raider payout** | `POST /api/payouts/request` body: `{ "amountUsdc": number, "destinationWallet": "base58" }` → `{ ok, payoutRequestId, grossAmountUsdc, status: "queued" }`. Refunds require profile wallet or server returns `WALLET_REQUIRED`. |
 
 Never store private keys in the client.

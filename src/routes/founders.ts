@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { asUsdc, config, HttpError, parseParams, supabase, throwDb } from "../config.js";
 import { BOUNTY_CATEGORIES, BOUNTY_CATEGORY_LABELS, type BountyCategory } from "../lib/bountyCategories.js";
-import { buildCampaignDepositInstructions } from "../lib/campaignDeposit.js";
+import { buildCampaignDepositInstructions, loadFounderLinkedWallet } from "../lib/campaignDeposit.js";
 import type { RhiveTier } from "../lib/rhiveTier.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { getRhivePerksContext } from "../services/rhiveProfile.js";
@@ -93,6 +93,7 @@ router.get("/performance", async (req, res, next) => {
 
     const founderCtx = await getRhivePerksContext(user.id);
     const founderTier: RhiveTier = founderCtx.activeTier ?? "starter";
+    const founderWalletAddress = await loadFounderLinkedWallet(user.id);
 
     const campaignsQuery = supabase
     .from("campaigns")
@@ -142,6 +143,7 @@ router.get("/performance", async (req, res, next) => {
                 bundle_boost_fee_usdc: camp.bundle_boost_fee_usdc,
               },
               founderTier,
+              { founderWalletAddress },
             )
           : null;
 

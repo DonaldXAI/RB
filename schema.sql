@@ -214,6 +214,18 @@ begin
   if abs(computed_platform - p_platform_fee) > 0.000001 then raise exception 'BAD_FIELD'; end if;
   if abs(computed_boost - p_boost_fee) > 0.000001 then raise exception 'BAD_FIELD'; end if;
 
+  select * into founder_profile from public.profiles where id = p_founder_id;
+  if not found then raise exception 'PROFILE_NOT_FOUND'; end if;
+  if founder_profile.wallet_address is null or length(trim(founder_profile.wallet_address)) = 0 then
+    raise exception 'FOUNDER_WALLET_REQUIRED';
+  end if;
+  if p_sender_wallet is null or length(trim(p_sender_wallet)) = 0 then
+    raise exception 'BAD_FIELD';
+  end if;
+  if trim(founder_profile.wallet_address) <> trim(p_sender_wallet) then
+    raise exception 'DEPOSIT_SENDER_MISMATCH';
+  end if;
+
   insert into public.used_transactions (signature, purpose) values (p_tx, 'deposit');
 
   update public.campaigns
@@ -228,17 +240,10 @@ begin
     update public.profiles set last_ip = p_founder_ip where id = p_founder_id;
   end if;
 
-  if p_sender_wallet is not null and length(p_sender_wallet) > 0 then
-    update public.profiles
-    set wallet_address = coalesce(wallet_address, p_sender_wallet)
-    where id = p_founder_id;
-  end if;
-
   select referred_by into referrer from public.profiles where id = p_founder_id;
   bonus := round(camp.total_budget_usdc * p_referral_rate, 6);
   if referrer is not null and referrer <> p_founder_id and bonus > 0 then
     select * into ref_profile from public.profiles where id = referrer;
-    select * into founder_profile from public.profiles where id = p_founder_id;
     if ref_profile.wallet_address is not null
       and founder_profile.wallet_address is not null
       and ref_profile.wallet_address = founder_profile.wallet_address then

@@ -236,6 +236,14 @@ const DB_MESSAGES: Record<string, { status: number; message: string }> = {
   FEE_EXCEEDS_BUDGET: { status: 400, message: "Remaining budget does not cover the 0.15 USDC network fee" },
   REFUND_ALREADY_QUEUED: { status: 409, message: "A refund is already queued for this campaign" },
   WALLET_REQUIRED: { status: 400, message: "No public wallet is linked to this profile" },
+  FOUNDER_WALLET_REQUIRED: {
+    status: 400,
+    message: "Link your Solana payout wallet on Creator Dashboard before verifying this deposit.",
+  },
+  DEPOSIT_SENDER_MISMATCH: {
+    status: 403,
+    message: "This deposit was not sent from your linked payout wallet.",
+  },
   PROFILE_NOT_FOUND: { status: 404, message: "Profile not found" },
   BANNED: { status: 403, message: "This profile is banned" },
   TOO_MANY_STRIKES: { status: 403, message: "Payouts are locked after 3 strikes" },
