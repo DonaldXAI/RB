@@ -63,12 +63,33 @@ List items are camelCase (`payoutRequestId`, `netAmountUsdc`, `requestType`, `us
 
 List responses are **camelCase** with nested `raider` / `campaign` on submissions.
 
-## Step 5 — Campaigns + ads
+## Step 5 — Campaign status + ad ops
 
-`POST /api/admin/campaigns/status` — `{ campaignId, status: "active"|"paused"|"hidden" }`  
-`GET /api/admin/ads/fulfillment`  
-`PATCH /api/admin/ads/:id/fulfillment` — `{ addonId, status: "completed"|"skipped" }`  
-`POST /api/admin/ads/:id/takedown`
+### Campaign lifecycle (ops)
+
+| Method | Path |
+|--------|------|
+| GET | `/api/admin/campaigns?status=active&limit=50` (also `paused`, `hidden`, `awaiting_deposit`, …) |
+| POST | `/api/admin/campaigns/status` |
+
+**Status** body: `{ "campaignId": "uuid", "status": "active" | "paused" | "hidden" }`  
+Success: `{ ok, campaignId, status, campaign: { campaignId, status }, message }`  
+Use **`hidden`** to delist; **`paused`** stops new raids; **`active`** restores a funded pool.
+
+### Banner add-on fulfillment + takedown
+
+Manual add-ons (`x_channel_boost`, `x_pin`) need team completion. Auto add-ons (Telegram) usually complete when the slot goes live — admin can still mark **completed** / **skipped**.
+
+| Method | Path |
+|--------|------|
+| GET | `/api/admin/ads/fulfillment` — bookings with add-ons + `pending[]` queue |
+| GET | `/api/admin/ads/bookings?status=active` — takedown list (`all` = active/queued/scheduled/reserved) |
+| PATCH | `/api/admin/ads/:bookingId/fulfillment` |
+| POST | `/api/admin/ads/:bookingId/takedown` |
+
+**Fulfillment PATCH** `{ "addonId": "x_channel_boost" | "x_pin" | "telegram_channel_boost" | "telegram_pin", "status": "completed" | "skipped" }`
+
+**Takedown** — no body. Sets booking **`refunded`**, ends slot; if it was **active**, promotes next **queued** banner when a slot is free (409 if already ended).
 
 ## Step 6 — $RHIVE buyback (optional)
 

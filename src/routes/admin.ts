@@ -13,6 +13,15 @@ import { ADMIN_CAMPAIGN_LIST_SELECT, mapAdminCampaign } from "../lib/adminCampai
 import { ADMIN_PAYOUT_LIST_SELECT, mapAdminPayout, summarizeBatchConfirm } from "../lib/adminPayout.js";
 import { ADMIN_SUBMISSION_LIST_SELECT, mapAdminSubmission } from "../lib/adminSubmission.js";
 import { ADMIN_USER_LIST_COLUMNS, mapAdminUser } from "../lib/adminUser.js";
+import {
+  ADMIN_AD_BOOKING_LIST_SELECT,
+  buildAdminFulfillmentPendingQueue,
+  mapAdminAdBooking,
+  mapAdminAddonFulfillmentResponse,
+  parseAddonFulfillmentMap,
+  type AdminAdBookingRow,
+} from "../lib/adminAd.js";
+import { AD_ADDON_CATALOG, type AdAddonId } from "../lib/adAddons.js";
 import { bountyDraftFromStoredCampaign, validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 
 const router = Router();
@@ -506,7 +515,41 @@ router.post("/campaigns/status", async (req, res, next) => {
 
     await logAdminActionOrThrow(req, "campaigns.status", "campaign", body.campaignId, { status: body.status });
 
-    res.json({ ok: true, campaign: data });
+    res.json({
+      ok: true,
+      campaignId: data.id,
+      status: data.status,
+      campaign: { campaignId: data.id, status: data.status },
+      message: `Campaign status set to ${body.status}.`,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/ads/bookings", async (req, res, next) => {
+  try {
+    const query = parseBody(
+      z.object({
+        status: z.enum(["active", "queued", "scheduled", "reserved", "all"]).default("all"),
+        limit: listLimit,
+      }),
+      { status: req.query.status ?? "all", limit: Number(req.query.limit ?? 50) },
+    );
+    let request = supabase
+      .from("ad_banner_bookings")
+      .select(ADMIN_AD_BOOKING_LIST_SELECT)
+      .order("created_at", { ascending: false })
+      .limit(query.limit ?? 50);
+    if (query.status === "all") {
+      request = request.in("status", ["active", "queued", "scheduled", "reserved"]);
+    } else {
+      request = request.eq("status", query.status);
+    }
+    const rows = await request;
+    if (rows.error) throwDb(rows.error, "list ad bookings");
+    const bookings = (rows.data ?? []).map((row) => mapAdminAdBooking(row as AdminAdBookingRow));
+    res.json({ ok: true, bookings });
   } catch (error) {
     next(error);
   }
@@ -516,33 +559,17 @@ router.get("/ads/fulfillment", async (_req, res, next) => {
   try {
     const rows = await supabase
       .from("ad_banner_bookings")
-      .select("id, headline, target_url, status, starts_at, ends_at, addons, addon_fulfillment, created_at")
+      .select(ADMIN_AD_BOOKING_LIST_SELECT)
       .in("status", ["active", "queued", "scheduled"])
       .not("addons", "eq", "[]")
       .order("created_at", { ascending: false })
       .limit(50);
     if (rows.error) throwDb(rows.error, "load ad fulfillment queue");
 
-    type Row = {
-      id: string;
-      addons: unknown;
-      addon_fulfillment: unknown;
-      [key: string]: unknown;
-    };
+    const bookings = (rows.data ?? []).map((row) => mapAdminAdBooking(row as AdminAdBookingRow));
+    const pending = buildAdminFulfillmentPendingQueue(bookings);
 
-    const pending = (rows.data ?? []).flatMap((row) => {
-      const r = row as Row;
-      const addons = Array.isArray(r.addons) ? (r.addons as string[]) : [];
-      const fulfillment =
-        r.addon_fulfillment && typeof r.addon_fulfillment === "object"
-          ? (r.addon_fulfillment as Record<string, string>)
-          : {};
-      return addons
-        .filter((id) => fulfillment[id] === "pending" || fulfillment[id] === undefined)
-        .map((addonId) => ({ bookingId: r.id, addonId, booking: r }));
-    });
-
-    res.json({ ok: true, pending, bookings: rows.data ?? [] });
+    res.json({ ok: true, pending, bookings });
   } catch (error) {
     next(error);
   }
@@ -583,7 +610,20 @@ router.patch("/ads/:id/fulfillment", async (req, res, next) => {
 
     await logAdminActionOrThrow(req, "ads.addon_fulfillment", "ad_banner", id, body);
 
-    res.json({ ok: true, fulfillment: saved.data });
+    const fulfillmentMap = parseAddonFulfillmentMap(saved.data?.addon_fulfillment);
+    const catalog = AD_ADDON_CATALOG[body.addonId as AdAddonId];
+
+    const fulfillmentPayload = mapAdminAddonFulfillmentResponse(id, fulfillmentMap);
+    res.json({
+      ok: true,
+      addonId: body.addonId,
+      fulfillmentStatus: body.status,
+      ...fulfillmentPayload,
+      message:
+        body.status === "completed"
+          ? `Marked ${catalog.label} as completed.`
+          : `Skipped ${catalog.label} fulfillment.`,
+    });
   } catch (error) {
     next(error);
   }
@@ -660,7 +700,22 @@ router.post("/ads/:id/takedown", async (req, res, next) => {
       promoted: promoted.map((row) => row.id),
     });
 
-    res.json({ ok: true, refunded: refunded.data, promoted });
+    res.json({
+      ok: true,
+      bookingId: id,
+      previousStatus: existing.data.status,
+      refunded: {
+        bookingId: refunded.data.id,
+        status: refunded.data.status,
+      },
+      promoted: promoted.map((row) => ({
+        bookingId: row.id,
+        status: row.status,
+        startsAt: row.starts_at,
+        endsAt: row.ends_at,
+      })),
+      message: "Banner taken down (refunded). Queue promoted if a slot opened.",
+    });
   } catch (error) {
     next(error);
   }
