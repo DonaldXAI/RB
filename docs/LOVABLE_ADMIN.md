@@ -17,8 +17,19 @@
 
 ## Step 2 — Compliance queue
 
-`GET /api/admin/campaigns?status=pending_admin_review`  
-`POST /api/admin/campaigns/compliance-review` — `{ campaignId, decision: "approve"|"reject", reason? }` (reason required on reject)
+Pools with `totalBudgetUsdc` ≥ `CAMPAIGN_ADMIN_REVIEW_MIN_USDC` (500 default) launch as **`pending_admin_review`** until approved.
+
+| Method | Path |
+|--------|------|
+| GET | `/api/admin/campaigns?status=pending_admin_review&limit=50` |
+| POST | `/api/admin/campaigns/compliance-review` |
+
+List rows are **camelCase** (`campaignId`, `projectBrief`, `bountyRates`, `founder.xUsername`, …).
+
+Approve body: `{ "campaignId": "uuid", "decision": "approve" }` → status **`awaiting_deposit`**.  
+Reject body: `{ "campaignId": "uuid", "decision": "reject", "reason": "required text" }` → status **`hidden`**.
+
+Approve runs server compliance again — **400** if brief still fails policy (show `error` toast).
 
 ## Step 3 — Payouts
 

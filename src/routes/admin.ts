@@ -9,6 +9,7 @@ import {
   createBuybackReceipt,
   sumRaidhiveRevenueUsdc,
 } from "../services/rhiveBuybackBroadcast.js";
+import { ADMIN_CAMPAIGN_LIST_SELECT, mapAdminCampaign } from "../lib/adminCampaign.js";
 import { bountyDraftFromStoredCampaign, validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 
 const router = Router();
@@ -112,20 +113,21 @@ router.get("/campaigns", async (req, res, next) => {
     );
     let request = supabase
       .from("campaigns")
-      .select(
-        "id, founder_id, status, project_name, project_brief, deliverable_requirements, requires_x_post, disclosure_required, base_rates, total_budget_usdc, remaining_budget_usdc, ends_at, admin_compliance_reviewed_at, admin_compliance_rejection_reason, created_at",
-      )
+      .select(ADMIN_CAMPAIGN_LIST_SELECT)
       .order("created_at", { ascending: false })
       .limit(query.limit ?? 50);
     if (query.status) request = request.eq("status", query.status);
     const rows = await request;
     if (rows.error) throwDb(rows.error, "list campaigns");
+    const campaigns = (rows.data ?? []).map((row) =>
+      mapAdminCampaign(row as Record<string, unknown> & { id: string; founder_id: string; status: string }),
+    );
     await logAdminAction(req, "campaigns.list", "campaign", "list", {
       status: query.status ?? null,
       limit: query.limit,
-      count: rows.data?.length ?? 0,
+      count: campaigns.length,
     });
-    res.json({ ok: true, campaigns: rows.data ?? [] });
+    res.json({ ok: true, campaigns });
   } catch (error) {
     next(error);
   }
@@ -342,7 +344,17 @@ router.post("/campaigns/compliance-review", async (req, res, next) => {
       await logAdminActionOrThrow(req, "campaigns.compliance_approve", "campaign", body.campaignId, {
         totalBudgetUsdc: loaded.data.total_budget_usdc,
       });
-      res.json({ ok: true, campaign: data });
+      res.json({
+        ok: true,
+        decision: "approve",
+        campaignId: body.campaignId,
+        campaign: {
+          campaignId: data.id,
+          status: data.status,
+          adminComplianceReviewedAt: data.admin_compliance_reviewed_at,
+        },
+        message: "Founder can deposit USDC (status awaiting_deposit).",
+      });
       return;
     }
 
@@ -362,7 +374,17 @@ router.post("/campaigns/compliance-review", async (req, res, next) => {
     await logAdminActionOrThrow(req, "campaigns.compliance_reject", "campaign", body.campaignId, {
       reason: body.reason,
     });
-    res.json({ ok: true, campaign: data });
+    res.json({
+      ok: true,
+      decision: "reject",
+      campaignId: body.campaignId,
+      campaign: {
+        campaignId: data.id,
+        status: data.status,
+        adminComplianceRejectionReason: data.admin_compliance_rejection_reason,
+      },
+      message: "Pool hidden; founder sees rejection reason via notifications.",
+    });
   } catch (error) {
     next(error);
   }
