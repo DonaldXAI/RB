@@ -93,9 +93,33 @@ Manual add-ons (`x_channel_boost`, `x_pin`) need team completion. Auto add-ons (
 
 ## Step 6 — $RHIVE buyback (optional)
 
-`GET /api/admin/rhive/revenue-summary?periodStart=&periodEnd=`  
-`POST /api/admin/rhive/buyback-receipt`  
-`POST /api/admin/rhive/buyback-receipt/:id/broadcast`
+Weekly ops: preview RaidHive USDC revenue for a date range, record on-chain buyback/burn, broadcast to Telegram (or let **Sunday 21:00 UTC cron** send pending receipts).
+
+| Method | Path |
+|--------|------|
+| GET | `/api/admin/rhive/revenue-summary?periodStart=&periodEnd=` (ISO datetimes, end &gt; start) |
+| GET | `/api/admin/rhive/buyback-receipts?limit=50&pendingTelegram=true` |
+| POST | `/api/admin/rhive/buyback-receipt` |
+| POST | `/api/admin/rhive/buyback-receipt/:receiptId/broadcast` |
+
+**Revenue summary** → `raidhiveRevenueUsdc`, `campaignFeesUsdc`, `adBannerRevenueUsdc`, `notes`.
+
+**Create receipt** body:
+```json
+{
+  "periodStart": "2026-12-01T00:00:00.000Z",
+  "periodEnd": "2026-12-08T00:00:00.000Z",
+  "raidhiveRevenueUsdc": 1234.56,
+  "rhiveBoughtBack": 500000,
+  "rhiveBurned": 500000,
+  "burnTxSignature": "<solana-tx-sig>",
+  "broadcastNow": false
+}
+```
+
+List/create/broadcast responses use **camelCase** `receipt` (`receiptId`, `burnTxUrl`, `telegramPending`, …).
+
+**Render:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNEL_ID` (bot must be channel admin).
 
 ---
 

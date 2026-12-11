@@ -94,6 +94,7 @@ export const ROUTE_MANIFEST = [
   "POST /api/admin/campaigns/compliance-review",
   "POST /api/admin/ads/:id/takedown",
   "GET /api/admin/rhive/revenue-summary",
+  "GET /api/admin/rhive/buyback-receipts",
   "POST /api/admin/rhive/buyback-receipt",
   "POST /api/admin/rhive/buyback-receipt/:id/broadcast",
 ] as const;

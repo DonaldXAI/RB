@@ -110,8 +110,17 @@ export async function broadcastPendingBuybackReceipts(): Promise<number> {
   return sent;
 }
 
+export type RaidhiveRevenueBreakdown = {
+  raidhiveRevenueUsdc: number;
+  campaignFeesUsdc: number;
+  adBannerRevenueUsdc: number;
+};
+
 /** Roll up RaidHive USDC revenue for admin preview (platform fees + ad bookings in range). */
-export async function sumRaidhiveRevenueUsdc(periodStart: string, periodEnd: string): Promise<number> {
+export async function raidhiveRevenueBreakdown(
+  periodStart: string,
+  periodEnd: string,
+): Promise<RaidhiveRevenueBreakdown> {
   const [campaigns, ads] = await Promise.all([
     supabase
       .from("campaigns")
@@ -129,12 +138,34 @@ export async function sumRaidhiveRevenueUsdc(periodStart: string, periodEnd: str
   if (campaigns.error) throwDb(campaigns.error, "sum campaign revenue");
   if (ads.error) throwDb(ads.error, "sum ad revenue");
 
-  let total = 0;
+  let campaignFeesUsdc = 0;
   for (const row of campaigns.data ?? []) {
-    total += asUsdc(row.platform_fee_usdc) + asUsdc(row.boost_fee_usdc ?? 0);
+    campaignFeesUsdc += asUsdc(row.platform_fee_usdc) + asUsdc(row.boost_fee_usdc ?? 0);
   }
+  let adBannerRevenueUsdc = 0;
   for (const row of ads.data ?? []) {
-    total += asUsdc(row.price_usdc ?? 0);
+    adBannerRevenueUsdc += asUsdc(row.price_usdc ?? 0);
   }
-  return asUsdc(total);
+  campaignFeesUsdc = asUsdc(campaignFeesUsdc);
+  adBannerRevenueUsdc = asUsdc(adBannerRevenueUsdc);
+  return {
+    campaignFeesUsdc,
+    adBannerRevenueUsdc,
+    raidhiveRevenueUsdc: asUsdc(campaignFeesUsdc + adBannerRevenueUsdc),
+  };
+}
+
+export async function sumRaidhiveRevenueUsdc(periodStart: string, periodEnd: string): Promise<number> {
+  const breakdown = await raidhiveRevenueBreakdown(periodStart, periodEnd);
+  return breakdown.raidhiveRevenueUsdc;
+}
+
+export async function loadBuybackReceiptById(receiptId: string) {
+  const row = await supabase
+    .from("rhive_buyback_receipts")
+    .select("*")
+    .eq("id", receiptId)
+    .maybeSingle();
+  if (row.error) throwDb(row.error, "load buyback receipt");
+  return row.data;
 }

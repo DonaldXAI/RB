@@ -7,8 +7,14 @@ import { verifyBatchPayoutTx } from "../services/helius.js";
 import {
   broadcastBuybackReceipt,
   createBuybackReceipt,
-  sumRaidhiveRevenueUsdc,
+  loadBuybackReceiptById,
+  raidhiveRevenueBreakdown,
 } from "../services/rhiveBuybackBroadcast.js";
+import {
+  ADMIN_BUYBACK_RECEIPT_LIST_COLUMNS,
+  mapAdminBuybackReceipt,
+  type BuybackReceiptRow,
+} from "../lib/adminRhive.js";
 import { ADMIN_CAMPAIGN_LIST_SELECT, mapAdminCampaign } from "../lib/adminCampaign.js";
 import { ADMIN_PAYOUT_LIST_SELECT, mapAdminPayout, summarizeBatchConfirm } from "../lib/adminPayout.js";
 import { ADMIN_SUBMISSION_LIST_SELECT, mapAdminSubmission } from "../lib/adminSubmission.js";
@@ -724,20 +730,62 @@ router.post("/ads/:id/takedown", async (req, res, next) => {
 const isoDateTime = z.string().datetime();
 const burnTx = z.string().trim().regex(/^[1-9A-HJ-NP-Za-km-z]{64,128}$/);
 
+const rhivePeriodQuery = z
+  .object({
+    periodStart: isoDateTime,
+    periodEnd: isoDateTime,
+  })
+  .refine((value) => Date.parse(value.periodEnd) > Date.parse(value.periodStart), {
+    message: "periodEnd must be after periodStart",
+    path: ["periodEnd"],
+  });
+
 router.get("/rhive/revenue-summary", async (req, res, next) => {
   try {
+    const query = parseBody(rhivePeriodQuery, {
+      periodStart: String(req.query.periodStart ?? ""),
+      periodEnd: String(req.query.periodEnd ?? ""),
+    });
+    const breakdown = await raidhiveRevenueBreakdown(query.periodStart, query.periodEnd);
+    res.json({
+      ok: true,
+      periodStart: query.periodStart,
+      periodEnd: query.periodEnd,
+      ...breakdown,
+      notes:
+        "Sums platform + boost fees on campaigns created in range (excludes awaiting_deposit) and ad banner price_usdc on active/queued/completed bookings created in range.",
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/rhive/buyback-receipts", async (req, res, next) => {
+  try {
+    const pendingRaw = req.query.pendingTelegram;
+    const pendingTelegram =
+      pendingRaw === "true" ? true : pendingRaw === "false" ? false : undefined;
     const query = parseBody(
       z.object({
-        periodStart: isoDateTime,
-        periodEnd: isoDateTime,
+        pendingTelegram: z.boolean().optional(),
+        limit: listLimit,
       }),
       {
-        periodStart: String(req.query.periodStart ?? ""),
-        periodEnd: String(req.query.periodEnd ?? ""),
+        pendingTelegram,
+        limit: Number(req.query.limit ?? 50),
       },
     );
-    const raidhiveRevenueUsdc = await sumRaidhiveRevenueUsdc(query.periodStart, query.periodEnd);
-    res.json({ ok: true, raidhiveRevenueUsdc, periodStart: query.periodStart, periodEnd: query.periodEnd });
+    let request = supabase
+      .from("rhive_buyback_receipts")
+      .select(ADMIN_BUYBACK_RECEIPT_LIST_COLUMNS)
+      .order("period_end", { ascending: false })
+      .limit(query.limit ?? 50);
+    if (query.pendingTelegram === true) request = request.is("telegram_sent_at", null);
+    if (query.pendingTelegram === false) request = request.not("telegram_sent_at", "is", null);
+    const rows = await request;
+    if (rows.error) throwDb(rows.error, "list buyback receipts");
+    const receipts = (rows.data ?? []).map((row) => mapAdminBuybackReceipt(row as BuybackReceiptRow));
+    res.json({ ok: true, receipts });
   } catch (error) {
     next(error);
   }
@@ -746,15 +794,20 @@ router.get("/rhive/revenue-summary", async (req, res, next) => {
 router.post("/rhive/buyback-receipt", async (req, res, next) => {
   try {
     const body = parseBody(
-      z.object({
-        periodStart: isoDateTime,
-        periodEnd: isoDateTime,
-        raidhiveRevenueUsdc: z.coerce.number().nonnegative(),
-        rhiveBoughtBack: z.coerce.number().nonnegative(),
-        rhiveBurned: z.coerce.number().nonnegative(),
-        burnTxSignature: burnTx,
-        broadcastNow: z.boolean().optional().default(false),
-      }),
+      z
+        .object({
+          periodStart: isoDateTime,
+          periodEnd: isoDateTime,
+          raidhiveRevenueUsdc: z.coerce.number().nonnegative(),
+          rhiveBoughtBack: z.coerce.number().nonnegative(),
+          rhiveBurned: z.coerce.number().nonnegative(),
+          burnTxSignature: burnTx,
+          broadcastNow: z.boolean().optional().default(false),
+        })
+        .refine((value) => Date.parse(value.periodEnd) > Date.parse(value.periodStart), {
+          message: "periodEnd must be after periodStart",
+          path: ["periodEnd"],
+        }),
       req.body,
     );
     const id = await createBuybackReceipt({
@@ -773,7 +826,17 @@ router.post("/rhive/buyback-receipt", async (req, res, next) => {
       broadcastNow: body.broadcastNow,
       telegramSent,
     });
-    res.status(201).json({ ok: true, receiptId: id, telegramSent });
+    const row = await loadBuybackReceiptById(id);
+    const receipt = row ? mapAdminBuybackReceipt(row as BuybackReceiptRow) : { receiptId: id };
+    res.status(201).json({
+      ok: true,
+      receiptId: id,
+      telegramSent,
+      receipt,
+      message: telegramSent
+        ? "Receipt saved and posted to Telegram."
+        : "Receipt saved. Broadcast when ready or wait for Sunday cron.",
+    });
   } catch (error) {
     next(error);
   }
@@ -784,7 +847,16 @@ router.post("/rhive/buyback-receipt/:id/broadcast", async (req, res, next) => {
     const id = parseParams(z.string().uuid(), req.params.id);
     const telegramSent = await broadcastBuybackReceipt(id);
     await logAdminAction(req, "rhive.buyback_broadcast", "rhive_buyback_receipt", id, { telegramSent });
-    res.json({ ok: true, telegramSent });
+    const row = await loadBuybackReceiptById(id);
+    res.json({
+      ok: true,
+      receiptId: id,
+      telegramSent,
+      receipt: row ? mapAdminBuybackReceipt(row as BuybackReceiptRow) : null,
+      message: telegramSent
+        ? "Buyback post sent to the RaidHive Telegram channel."
+        : "Broadcast failed or receipt missing — check TELEGRAM_BOT_TOKEN and channel admin.",
+    });
   } catch (error) {
     next(error);
   }
