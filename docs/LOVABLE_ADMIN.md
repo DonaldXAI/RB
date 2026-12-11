@@ -33,9 +33,18 @@ Approve runs server compliance again — **400** if brief still fails policy (sh
 
 ## Step 3 — Payouts
 
-`GET /api/admin/payouts?status=queued`  
-`POST /api/admin/payouts/confirm` — `{ requestIds[], payoutTxHash }` (on-chain batch verified)  
-`POST /api/admin/payouts/reject` — `{ requestId, rejectionReason, refundBalance }`
+Admin sends USDC **from escrow** on-chain, then confirms with the tx signature (Helius verifies recipients + net amounts).
+
+| Method | Path |
+|--------|------|
+| GET | `/api/admin/payouts?status=queued` (also `paid` / `rejected`) |
+| POST | `/api/admin/payouts/batch-preview` — `{ requestIds[] }` → `totalNetUsdc`, `transfers[]` |
+| POST | `/api/admin/payouts/confirm` — `{ requestIds[], payoutTxHash }` |
+| POST | `/api/admin/payouts/reject` — `{ requestId, rejectionReason, refundBalance }` |
+
+List items are camelCase (`payoutRequestId`, `netAmountUsdc`, `requestType`, `user`, `campaign`).
+
+`requestType`: `raider_payout` | `campaign_refund`. Confirm supports **batch** (max 50 ids); same tx can pay multiple destinations if amounts match.
 
 ## Step 4 — Submissions + users
 

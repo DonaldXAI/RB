@@ -84,6 +84,7 @@ export const ROUTE_MANIFEST = [
   "GET /api/admin/submissions",
   "GET /api/admin/users",
   "GET /api/admin/campaigns",
+  "POST /api/admin/payouts/batch-preview",
   "POST /api/admin/payouts/confirm",
   "POST /api/admin/payouts/reject",
   "POST /api/admin/submissions/override",

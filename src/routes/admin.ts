@@ -10,6 +10,7 @@ import {
   sumRaidhiveRevenueUsdc,
 } from "../services/rhiveBuybackBroadcast.js";
 import { ADMIN_CAMPAIGN_LIST_SELECT, mapAdminCampaign } from "../lib/adminCampaign.js";
+import { ADMIN_PAYOUT_LIST_SELECT, mapAdminPayout, summarizeBatchConfirm } from "../lib/adminPayout.js";
 import { bountyDraftFromStoredCampaign, validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 
 const router = Router();
@@ -29,19 +30,20 @@ router.get("/payouts", async (req, res, next) => {
     );
     const rows = await supabase
       .from("payout_requests")
-      .select(
-        "id, user_id, campaign_id, request_type, gross_amount_usdc, net_amount_usdc, gas_fee_usdc, destination_wallet, status, payout_tx_hash, created_at",
-      )
+      .select(ADMIN_PAYOUT_LIST_SELECT)
       .eq("status", query.status)
       .order("created_at", { ascending: false })
       .limit(query.limit ?? 50);
     if (rows.error) throwDb(rows.error, "list payout requests");
+    const payouts = (rows.data ?? []).map((row) =>
+      mapAdminPayout(row as Record<string, unknown> & { id: string; user_id: string; request_type: string; status: string }),
+    );
     await logAdminAction(req, "payouts.list", "payout_request", "list", {
       status: query.status,
       limit: query.limit,
-      count: rows.data?.length ?? 0,
+      count: payouts.length,
     });
-    res.json({ ok: true, payouts: rows.data ?? [] });
+    res.json({ ok: true, status: query.status, payouts });
   } catch (error) {
     next(error);
   }
@@ -177,7 +179,12 @@ router.post("/payouts/confirm", async (req, res, next) => {
       return { destinationWallet: request.destination_wallet, netAmountUsdc: asUsdc(request.net_amount_usdc) };
     });
     const transfer = await verifyBatchPayoutTx(body.payoutTxHash, expectedTransfers);
-    if (!transfer.verified) throw new HttpError(400, "Payout transaction could not be verified");
+    if (!transfer.verified) {
+      throw new HttpError(400, transfer.error ?? "Payout transaction could not be verified", {
+        payoutTxHash: body.payoutTxHash,
+        requestIds,
+      });
+    }
 
     const confirmed = await supabase.rpc("confirm_payout_batch", {
       p_ids: requestIds,
@@ -190,7 +197,45 @@ router.post("/payouts/confirm", async (req, res, next) => {
       count: confirmed.data,
     });
 
-    res.json({ ok: true, status: "paid", payoutTxHash: body.payoutTxHash, count: confirmed.data });
+    res.json({
+      ok: true,
+      status: "paid",
+      payoutTxHash: body.payoutTxHash,
+      count: confirmed.data,
+      requestIds,
+      message: "Payouts marked paid after on-chain verification from escrow.",
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Preview batch totals before sending USDC from escrow (same ids as confirm). */
+router.post("/payouts/batch-preview", async (req, res, next) => {
+  try {
+    const body = parseBody(
+      z.object({
+        requestIds: z.array(z.string().uuid()).min(1).max(50),
+      }),
+      req.body,
+    );
+    const requestIds = [...new Set(body.requestIds)];
+    const loaded = await supabase
+      .from("payout_requests")
+      .select(ADMIN_PAYOUT_LIST_SELECT)
+      .in("id", requestIds);
+    if (loaded.error) throwDb(loaded.error, "preview payout batch");
+    const payouts = (loaded.data ?? []).map((row) =>
+      mapAdminPayout(row as Record<string, unknown> & { id: string; user_id: string; request_type: string; status: string }),
+    );
+    if (payouts.length !== requestIds.length) throw new HttpError(404, "One or more payout requests were not found");
+    if (payouts.some((p) => p.status !== "queued")) {
+      throw new HttpError(409, "Every payout request must be queued");
+    }
+    if (payouts.some((p) => !p.destinationWallet)) {
+      throw new HttpError(409, "A payout request has no destination wallet");
+    }
+    res.json({ ok: true, ...summarizeBatchConfirm(payouts), requestIds });
   } catch (error) {
     next(error);
   }
@@ -219,7 +264,16 @@ router.post("/payouts/reject", async (req, res, next) => {
       rejectionReason: body.rejectionReason,
     });
 
-    res.json({ ok: true, requestId: body.requestId, result: rejected.data });
+    res.json({
+      ok: true,
+      payoutRequestId: body.requestId,
+      status: "rejected",
+      refundBalance: body.refundBalance,
+      result: rejected.data,
+      message: body.refundBalance
+        ? "Rejected and balance/campaign budget restored per request type."
+        : "Rejected without refunding balance.",
+    });
   } catch (error) {
     next(error);
   }
