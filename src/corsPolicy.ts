@@ -12,6 +12,7 @@ export const CORS_ALLOWED_HEADERS = [
   "Authorization",
   "x-admin-wallet",
   "x-admin-message",
+  "x-admin-message-encoding",
   "x-admin-signature",
   "x-admin-nonce",
   "x-admin-timestamp",

@@ -17,14 +17,18 @@ router.get("/auth/config", (_req, res) => {
       headers: [
         "x-admin-wallet",
         "x-admin-message",
+        "x-admin-message-encoding",
         "x-admin-signature",
         "x-admin-nonce",
         "x-admin-timestamp",
       ],
+      messageHeaderEncoding: "base64url",
       corsAllowedHeaders: [...CORS_ALLOWED_HEADERS],
     },
     signInMessageFormat:
       "RaidHive Admin\nNonce: <nonce>\nIssued At: <ISO8601 UTC>\nURI: https://www.raidhive.xyz/admin",
+    signInMessageNote:
+      "Sign the UTF-8 bytes of this exact string (including newlines). Send x-admin-message as base64url of those bytes, and x-admin-message-encoding: base64url. x-admin-signature is base58 of the 64-byte Ed25519 signature.",
     verifyHint:
       "First signed GET: /api/admin/payouts?status=queued&limit=1 — expect 200 { ok, payouts } or empty list. 403 = wrong wallet; 401 = bad/expired signature.",
   });

@@ -10,8 +10,9 @@
 | Route | `/admin` (hidden link ok; no public nav required) |
 | Config | `GET /api/admin/auth/config` (no auth) → `escrowWallet`, `auth.ttlMs`, header names, `signInMessageFormat` |
 | Wallet | Connect Solana wallet; **only** `escrowWallet` may use admin |
-| Sign | Build message from format; `nonce` = 16+ char url-safe random; `Issued At` = same instant as `x-admin-timestamp` header (ISO) |
-| Headers | Every admin request: `x-admin-wallet`, `x-admin-message`, `x-admin-signature` (base58), `x-admin-nonce`, `x-admin-timestamp` |
+| Sign | Build message from format; `nonce` = 16+ char url-safe random; `Issued At` = same instant as `x-admin-timestamp` header (ISO `.toISOString()`) |
+| Headers | `x-admin-wallet`, **`x-admin-message`** (base64url of UTF-8 message — HTTP cannot carry raw newlines), **`x-admin-message-encoding: base64url`**, `x-admin-signature` (base58, 64 bytes), `x-admin-nonce`, `x-admin-timestamp` |
+| Verify | `wallet.signMessage(new TextEncoder().encode(message))` then `bs58.encode(signature)` — message bytes signed must decode to the same string you put in the header |
 | Smoke test | `GET /api/admin/payouts?status=queued&limit=5` |
 | Session | Re-sign when 401/403 or after ~3 min; store signature in memory only |
 

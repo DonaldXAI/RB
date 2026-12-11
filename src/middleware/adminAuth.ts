@@ -15,6 +15,30 @@ declare global {
   }
 }
 
+/** HTTP header values cannot contain newlines — multiline SIWS payloads must be base64url-encoded. */
+function readAdminMessage(raw: string, encodingHeader: string | undefined): string {
+  const encoding = (encodingHeader ?? "").trim().toLowerCase();
+  if (encoding === "base64url") {
+    let messageBytes: Buffer;
+    try {
+      messageBytes = Buffer.from(raw.trim(), "base64url");
+    } catch {
+      throw new HttpError(401, "Admin message encoding is invalid");
+    }
+    if (messageBytes.length < 1 || messageBytes.length > 8_000) {
+      throw new HttpError(401, "Admin message is too long");
+    }
+    return new TextDecoder().decode(messageBytes);
+  }
+  if (raw.includes("\n") || raw.includes("\r")) {
+    throw new HttpError(
+      401,
+      "Admin message must be sent as base64url (set x-admin-message-encoding: base64url)",
+    );
+  }
+  return raw;
+}
+
 function readTimestamp(headerValue: string, message: string): number {
   const fromHeader = Date.parse(headerValue.trim());
   if (Number.isFinite(fromHeader)) return fromHeader;
@@ -30,14 +54,17 @@ export async function requireAdmin(req: Request, _res: Response, next: NextFunct
   try {
     const walletHeader = req.get("x-admin-wallet") ?? "";
     const signature = req.get("x-admin-signature") ?? "";
-    const message = req.get("x-admin-message") ?? "";
+    const messageHeader = req.get("x-admin-message") ?? "";
+    const messageEncoding = req.get("x-admin-message-encoding") ?? undefined;
     const nonce = (req.get("x-admin-nonce") ?? "").trim();
     const timestampHeader = req.get("x-admin-timestamp") ?? "";
 
-    if (!walletHeader || !signature || !message || !nonce || !timestampHeader) {
+    if (!walletHeader || !signature || !messageHeader || !nonce || !timestampHeader) {
       throw new HttpError(401, "Admin signature headers are required");
     }
     if (!/^[a-zA-Z0-9_-]{8,128}$/.test(nonce)) throw new HttpError(401, "Admin nonce is invalid");
+
+    const message = readAdminMessage(messageHeader, messageEncoding);
     if (message.length > 8_000) throw new HttpError(401, "Admin message is too long");
 
     const wallet = assertWalletAddress(walletHeader);
