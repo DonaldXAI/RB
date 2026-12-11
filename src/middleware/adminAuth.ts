@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
+import { adminRequestBinding, readRequestLineFromAdminMessage } from "../lib/adminSignMessage.js";
 import { assertWalletAddress, config, HttpError, supabase } from "../config.js";
 import { logAdminAuthFailure } from "./audit.js";
 
@@ -90,26 +91,36 @@ export async function requireAdmin(req: Request, _res: Response, next: NextFunct
     );
     if (!valid) throw new HttpError(401, "Admin signature is not valid");
 
-    const seen = await supabase.from("admin_nonces").select("message").eq("nonce", nonce).maybeSingle();
+    const expectedRequest = adminRequestBinding(req.method, req.originalUrl);
+    const signedRequest = readRequestLineFromAdminMessage(message);
+    if (!signedRequest) {
+      throw new HttpError(401, "Admin message must include a Request line for this HTTP call");
+    }
+    if (signedRequest !== expectedRequest) {
+      throw new HttpError(401, "Admin signature does not match this request path");
+    }
+
+    const seen = await supabase.from("admin_nonces").select("nonce").eq("nonce", nonce).maybeSingle();
     if (seen.error) {
       console.error(`[admin] nonce lookup failed: ${seen.error.message}`);
       throw new HttpError(500, "Could not verify admin request");
     }
-    if (seen.data && seen.data.message !== message) {
-      throw new HttpError(401, "Nonce already used");
+    if (seen.data) {
+      throw new HttpError(401, "Admin nonce already used — sign again with a new nonce for each request");
     }
-    if (!seen.data) {
-      const stored = await supabase.from("admin_nonces").insert({
-        nonce,
-        admin_wallet: wallet,
-        message,
-        message_timestamp: new Date(issuedAt).toISOString(),
-      });
-      if (stored.error) {
-        if (stored.error.code === "23505") throw new HttpError(401, "Nonce already used");
-        console.error(`[admin] nonce insert failed: ${stored.error.message}`);
-        throw new HttpError(500, "Could not verify admin request");
+
+    const stored = await supabase.from("admin_nonces").insert({
+      nonce,
+      admin_wallet: wallet,
+      message,
+      message_timestamp: new Date(issuedAt).toISOString(),
+    });
+    if (stored.error) {
+      if (stored.error.code === "23505") {
+        throw new HttpError(401, "Admin nonce already used — sign again with a new nonce for each request");
       }
+      console.error(`[admin] nonce insert failed: ${stored.error.message}`);
+      throw new HttpError(500, "Could not verify admin request");
     }
 
     req.adminWallet = wallet;

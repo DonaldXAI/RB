@@ -5,16 +5,20 @@
 
 ## Step 1 — Shell + SIWS (this sprint)
 
+**Where to open admin (intentional):** The `/admin` UI is **preview-only**. On `raidhive.xyz` / `www.raidhive.xyz` the app shows a decoy **“Page not found”** (not a routing bug). Ops use **Lovable preview** (`*.lovableproject.com`, `id-preview--*.lovable.app`, or local dev) with **`VITE_SHOW_ADMIN=true`**.
+
+Render CORS already allows those Lovable origins plus www — the admin **API** is on Render; only the **React shell** is hidden on the public domain. Security is **escrow SIWS**, not URL secrecy (do not rely on the fake 404 alone).
+
 | Item | Detail |
 |------|--------|
 | Route | `/admin` (hidden link ok; no public nav required) |
 | Config | `GET /api/admin/auth/config` (no auth) → `escrowWallet`, `auth.ttlMs`, header names, `signInMessageFormat` |
 | Wallet | Connect Solana wallet; **only** `escrowWallet` may use admin |
-| Sign | Build message from format; `nonce` = 16+ char url-safe random; `Issued At` = same instant as `x-admin-timestamp` header (ISO `.toISOString()`) |
-| Headers | `x-admin-wallet`, **`x-admin-message`** (base64url of UTF-8 message — HTTP cannot carry raw newlines), **`x-admin-message-encoding: base64url`**, `x-admin-signature` (base58, 64 bytes), `x-admin-nonce`, `x-admin-timestamp` |
-| Verify | `wallet.signMessage(new TextEncoder().encode(message))` then `bs58.encode(signature)` — message bytes signed must decode to the same string you put in the header |
-| Smoke test | `GET /api/admin/payouts?status=queued&limit=5` |
-| Session | Re-sign when 401/403 or after ~3 min; store signature in memory only |
+| Sign | **Per API call:** new `nonce` + message including `Request: GET /api/admin/...` (exact `METHOD`, path, and query). `Issued At` = `x-admin-timestamp` (ISO). See `signInMessageExample` on `/api/admin/auth/config`. |
+| Headers | `x-admin-wallet`, **`x-admin-message`** (base64url UTF-8), **`x-admin-message-encoding: base64url`**, `x-admin-signature` (base58), **`x-admin-nonce`** (single-use), `x-admin-timestamp` |
+| Verify | `signMessage(bytes)` then `bs58.encode(signature)`. **No Bearer.** Same header set cannot be replayed (nonce consumed once; `Request` line must match the call). |
+| Smoke test | Sign for `GET /api/admin/payouts?status=queued&limit=1` → 200 `{ ok, payouts }` |
+| Wallet UX | Phantom may prompt per request (or batch-sign in code). TTL ~3 min on `Issued At`; expired → new signature. |
 
 ## Step 2 — Compliance queue
 
