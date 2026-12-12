@@ -109,13 +109,15 @@
 
 ### Launch campaign (founder)
 
-`GET /api/campaigns/launch-config` — public: `{ durationOptions: [{ hours, label }], defaultDurationHours: 72, minPoolUsdc: 50 }`. **Use this for the duration picker** (do not hardcode).
+`GET /api/campaigns/launch-config` — public: `{ durationOptions, defaultDurationHours: 72, minPoolUsdc: 50, maxFounderEndExtensions: 2, founderRefundsEnabled: false, endExtensionExtraHours: [24,48,72] }`. **Use this for the pool duration picker** (do not hardcode).
 
-Allowed `durationHours` on launch: **24, 48, 72, 168** (7 days). Default **72** if omitted.
+Allowed **`durationHours` on launch** (bounty **pool** lifetime only): **24, 48, 72, 168** (7 days). Default **72** if omitted. **Do not send `durationHours: 2`** — that is invalid. A **“Launch Spotlight”** (or similar) paid boost is **`boostFeeUsdc` / `boost_fee_usdc`** on the same `POST /api/campaigns/launch` body, not a separate duration field.
 
-`POST /api/campaigns/launch` — `projectBrief`, `deliverableRequirements`, `bountyRates` / `baseRates`, `complianceAcknowledged: true`, optional `requiresXPost`, `disclosureRequired` (default true), optional **`promoTicker`** (2–12 chars, e.g. `RHIVE` or `$RHIVE`) for Telegram auto-broadcasts when the pool funds, optional **`durationHours`**. Min pool **50 USDC**. Regex + OpenAI compliance on launch (**fail-closed** if AI unavailable).
+`POST /api/campaigns/launch` — `projectBrief`, `deliverableRequirements`, `bountyRates` / `baseRates`, `complianceAcknowledged: true`, optional `requiresXPost`, `disclosureRequired` (default true), optional **`promoTicker`**, optional **`projectUrl`**, optional **`durationHours`** (pool only), optional **`boostFeeUsdc`**. Min pool **50 USDC**. Regex + OpenAI compliance on launch (**fail-closed** if AI unavailable).
 
-**Lovable — launch bounty form:** (1) Duration chips from `GET /api/campaigns/launch-config` — include **72 hours** between 48h and 7 days. Send `durationHours` on launch. (2) Optional **Token ticker** → `promoTicker` (persist in drafts). (3) Optional **Project link** → `projectUrl` (https only) — show on bounty detail + Telegram; was on old launch form, re-add if missing. Persist in drafts.
+**Lovable — launch bounty form:** (1) Duration chips from `GET /api/campaigns/launch-config` — include **72 hours** between 48h and 7 days. Send `durationHours` on launch. (2) Optional **Token ticker** → `promoTicker` (persist in drafts). (3) Optional **Project link** → `projectUrl` (https only) — show on bounty detail + Telegram; was on old launch form, re-add if missing. Persist in drafts. (4) **Founder value-for-money UI** — see **`docs/FOUNDER_AI_GRADING.md`** (callouts on `projectBrief` / `deliverableRequirements`, rubric min-length warning, dashboard copy).
+
+**AI grading (founders):** Per-submission pass/fail against **`deliverableRequirements`** + **`projectBrief`**; not winner-take-all; no manual approve. Details + Lovable copy blocks: **`docs/FOUNDER_AI_GRADING.md`**.
 
 If `totalBudgetUsdc` ≥ `CAMPAIGN_ADMIN_REVIEW_MIN_USDC` (default 500): `status` = `pending_admin_review`, `deposit` = null until admin approves.
 
@@ -206,10 +208,10 @@ Query (optional): `campaignId=<uuid>`
       "id": "uuid",
       "raider_id": "uuid",
       "action_type": "meme_pack | lore_alpha | short_video | beta_test | custom_task",
-      "deliverable_url": "https://… | null",
-      "deliverable_text": "string",
-      "tweet_url": "string (legacy mirror of deliverable_url)",
-      "tweet_text": "string (legacy mirror of deliverable_text)",
+      "deliverable_url": "https://… | null — canonical",
+      "deliverable_text": "string — canonical",
+      "tweet_url": "deprecated mirror of deliverable_url (same value)",
+      "tweet_text": "deprecated mirror of deliverable_text (same value)",
       "status": "verified | rejected",
       "earned_usdc": 0,
       "vests_at": "ISO8601 | null",
@@ -489,7 +491,7 @@ One active submission per campaign; **resubmit** replaces a **rejected** row onl
 
 **Category list:** `GET /api/bounties/categories` → `{ ok, categories: [{ id, label, mayUseXPost, urlOptional, minUsdcPerApproval, defaultUsdcPerApproval }] }`.
 
-**Request body (canonical — use these in Lovable):**
+**Request body (canonical — always send on submit):**
 
 ```json
 {
@@ -500,12 +502,14 @@ One active submission per campaign; **resubmit** replaces a **rejected** row onl
 }
 ```
 
+**Founder list `GET /api/campaigns/:campaignId/submissions`** returns **Supabase snake_case** rows: prefer **`deliverable_text` / `deliverable_url`**; **`tweet_text` / `tweet_url`** are legacy mirrors (duplicate values). UI may read both for older rows.
+
 Rules:
 
 - `bountyCategory` must be **funded** on the campaign (`campaign.bountyRates[category] > 0`).
 - `deliverableUrl`: **https** only. If it is an **X status URL**, category must have `mayUseXPost` (not `beta_test` when campaign `requiresXPost`).
 - `urlOptional: true` → `beta_test`, `custom_task` may omit URL (text-only).
-- Legacy names `actionType` / `tweetUrl` / `tweetText` are accepted as aliases but **deprecated** (engagement types `repost`/`follow` are invalid).
+- **Submit:** use **`deliverableText` / `deliverableUrl`** (camelCase). Legacy **`tweetUrl` / `tweetText` / `actionType`** are still accepted as aliases on POST but **do not use in new UI** (engagement types `repost`/`follow` are invalid).
 
 ### Submission security (founders + platform)
 
@@ -525,6 +529,8 @@ Rules:
 **Separate upload surface:** Homepage **ad banner** images use Supabase Storage → `imageUrl` on ad book — not bounty submit. Restrict storage bucket writes (auth, size, image MIME) in Supabase.
 
 **If product later adds “upload file to RaidHive”:** Treat as a new feature — type allowlist, size caps, private bucket, signed founder-only URLs, optional malware scan — not part of current bounty API.
+
+**Grading details for founders:** See **`docs/FOUNDER_AI_GRADING.md`** (how `gpt-4o-mini` uses rubric/brief, what “best” means, value-for-money Lovable UI).
 
 Success (verified):
 
@@ -564,7 +570,7 @@ Rejected (still **201** — saved as `rejected`, raider may **resubmit** while p
 - [ ] Wallet via profile `wallet_address` + §2 payouts/deposit
 - [ ] Show flags from §3 (`reputation` + `eligibility` + social verify POSTs)
 - [ ] Bounty submit: text + https link only — founder submission list follows §4 submission security (external links, no iframe)
-- [ ] Launch form: `GET /api/campaigns/launch-config` for duration; optional `promoTicker`, `projectUrl` on launch
+- [ ] Launch form: `GET /api/campaigns/launch-config` for duration; optional `promoTicker`, `projectUrl` on launch; founder rubric guidance per `FOUNDER_AI_GRADING.md`
 - [ ] Ad book: optional `promoXUrl` when Telegram channel boost selected
 - [ ] CORS already allows `raidhive.xyz`, `raidhive.lovable.app`, and configured Lovable preview origins
 
