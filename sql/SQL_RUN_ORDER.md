@@ -17,6 +17,7 @@ Run each script in the **SQL Editor** (one paste per file). Paths are under `rai
 6c. `sql/ad_banner_scheduling.sql` — UTC day picker (3 starts/day, 7-day window)  
 6d. `sql/ad_banner_scheduled_status.sql` — `scheduled` status for future paid banners  
 7. `sql/campaign_telegram_broadcasts.sql`  
+7b. `sql/campaign_promo_ticker.sql` — optional founder `promo_ticker` on campaigns (Telegram bounty posts)  
 8. `sql/rhive_buyback_receipts.sql`  
 9. `sql/bounty_compliance_overhaul.sql` — bounty model + submission types + payout RPCs (no social gates)  
 10. `sql/bounty_web3_categories.sql` — meme/web3 category ids (`meme_pack`, `lore_alpha`, …)  
@@ -52,6 +53,7 @@ Run **once**, in order (skip any you know you already applied):
 | 5d | `sql/ad_banner_scheduled_status.sql` |
 | 5e | `sql/ad_banner_rls_fixup.sql` — if Lovable left public read/insert policies or Security Advisor flags ad RPCs |
 | 6 | `sql/campaign_telegram_broadcasts.sql` |
+| 6b | `sql/campaign_promo_ticker.sql` |
 | 7 | `sql/rhive_buyback_receipts.sql` |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |

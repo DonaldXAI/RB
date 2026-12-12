@@ -67,6 +67,8 @@ create table public.campaigns (
   compliance_acknowledged_at timestamptz,
   project_name text,
   project_handle text,
+  promo_ticker text,
+  project_url text,
   tg_funded_broadcast_at timestamptz,
   tg_low_budget_broadcast_at timestamptz,
   tg_completed_broadcast_at timestamptz,

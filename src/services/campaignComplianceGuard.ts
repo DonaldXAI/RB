@@ -20,6 +20,7 @@ export type BountyCampaignDraft = {
   targetTweetId?: string | null;
   targetUsername?: string | null;
   tickerOrHashtag?: string;
+  projectUrl?: string;
 };
 
 const PROHIBITED_PATTERNS: { pattern: RegExp; message: string }[] = [
@@ -148,6 +149,7 @@ export async function validateBountyCampaign(draft: BountyCampaignDraft): Promis
   scanText("projectBrief", draft.projectBrief, errors);
   scanText("deliverableRequirements", draft.deliverableRequirements, errors);
   if (draft.tickerOrHashtag) scanText("tickerOrHashtag", draft.tickerOrHashtag, errors);
+  if (draft.projectUrl) scanText("projectUrl", draft.projectUrl, errors);
 
   if (draft.targetTweetId?.trim() || draft.targetUsername?.trim()) {
     errors.push("targetTweetId and targetUsername are deprecated. Remove engagement-target fields.");

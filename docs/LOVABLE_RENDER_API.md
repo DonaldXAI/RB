@@ -109,7 +109,13 @@
 
 ### Launch campaign (founder)
 
-`POST /api/campaigns/launch` — `projectBrief`, `deliverableRequirements`, `bountyRates` / `baseRates`, `complianceAcknowledged: true`, optional `requiresXPost`, `disclosureRequired` (default true). Min pool **50 USDC**. Regex + OpenAI compliance on launch (**fail-closed** if AI unavailable).
+`GET /api/campaigns/launch-config` — public: `{ durationOptions: [{ hours, label }], defaultDurationHours: 72, minPoolUsdc: 50 }`. **Use this for the duration picker** (do not hardcode).
+
+Allowed `durationHours` on launch: **24, 48, 72, 168** (7 days). Default **72** if omitted.
+
+`POST /api/campaigns/launch` — `projectBrief`, `deliverableRequirements`, `bountyRates` / `baseRates`, `complianceAcknowledged: true`, optional `requiresXPost`, `disclosureRequired` (default true), optional **`promoTicker`** (2–12 chars, e.g. `RHIVE` or `$RHIVE`) for Telegram auto-broadcasts when the pool funds, optional **`durationHours`**. Min pool **50 USDC**. Regex + OpenAI compliance on launch (**fail-closed** if AI unavailable).
+
+**Lovable — launch bounty form:** (1) Duration chips from `GET /api/campaigns/launch-config` — include **72 hours** between 48h and 7 days. Send `durationHours` on launch. (2) Optional **Token ticker** → `promoTicker` (persist in drafts). (3) Optional **Project link** → `projectUrl` (https only) — show on bounty detail + Telegram; was on old launch form, re-add if missing. Persist in drafts.
 
 If `totalBudgetUsdc` ≥ `CAMPAIGN_ADMIN_REVIEW_MIN_USDC` (default 500): `status` = `pending_admin_review`, `deposit` = null until admin approves.
 
@@ -485,6 +491,25 @@ Rules:
 - `urlOptional: true` → `beta_test`, `custom_task` may omit URL (text-only).
 - Legacy names `actionType` / `tweetUrl` / `tweetText` are accepted as aliases but **deprecated** (engagement types `repost`/`follow` are invalid).
 
+### Submission security (founders + platform)
+
+**How work is delivered:** RaidHive bounties do **not** accept raw file uploads on `POST /api/bounties/submit`. Creators send **text** (`deliverableText`) and an optional **`https://` link** (`deliverableUrl`) to work hosted elsewhere (X, video host, Drive, Figma, etc.). Some categories allow **text-only** (`beta_test`, `custom_task` when `urlOptional`).
+
+**What the backend stores:** Strings in Postgres (`deliverable_text`, `deliverable_url`) — not executable attachments on Render.
+
+**What the backend fetches:** Only **public X status URLs** are fetched server-side (oEmbed + X API) to verify the post and grade text. Other `deliverableUrl` values are **not** downloaded by the API; they are passed to AI grading as a reference string only.
+
+**Founder dashboard UX (Lovable — required):**
+
+- List submissions as **text + external link**; open links with **`target="_blank"`** + `rel="noopener noreferrer"`.
+- Show a one-line warning: *“Creator-provided links open third-party sites. Open only if you trust the source.”*
+- Do **not** embed arbitrary submission URLs in iframes or inline previews.
+- Keep using **flag submission** (`flagged_by_creator` / existing founder flows) for abuse.
+
+**Separate upload surface:** Homepage **ad banner** images use Supabase Storage → `imageUrl` on ad book — not bounty submit. Restrict storage bucket writes (auth, size, image MIME) in Supabase.
+
+**If product later adds “upload file to RaidHive”:** Treat as a new feature — type allowlist, size caps, private bucket, signed founder-only URLs, optional malware scan — not part of current bounty API.
+
 Success (verified):
 
 ```json
@@ -522,6 +547,9 @@ Rejected (still **201** — saved as `rejected`, raider may **resubmit** while p
 - [ ] Campaign/history via endpoints in §1 — not Supabase table reads
 - [ ] Wallet via profile `wallet_address` + §2 payouts/deposit
 - [ ] Show flags from §3 (`reputation` + `eligibility` + social verify POSTs)
+- [ ] Bounty submit: text + https link only — founder submission list follows §4 submission security (external links, no iframe)
+- [ ] Launch form: `GET /api/campaigns/launch-config` for duration; optional `promoTicker`, `projectUrl` on launch
+- [ ] Ad book: optional `promoXUrl` when Telegram channel boost selected
 - [ ] CORS already allows `raidhive.xyz`, `raidhive.lovable.app`, and configured Lovable preview origins
 
 **Discovery:** `GET /api` → `{ ok, service: "raidhive-backend", cors, routes }`.

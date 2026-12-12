@@ -1,16 +1,15 @@
 import { asUsdc, supabase, throwDb } from "../config.js";
 import { RHIVE_GOLD_VIP_MINUTES, RHIVE_SILVER_EARLY_MINUTES } from "../lib/rhiveTier.js";
-import { withEcosystemFooter } from "../lib/telegramKeyboards.js";
-import {
-  launchCampaignUrl,
-  raidCampaignUrl,
-  sendTelegramChannelMessage,
-} from "./telegramBroadcast.js";
+import { dollarTickerLabel } from "../lib/promoTicker.js";
+import { bountyCampaignBroadcastKeyboard } from "../lib/telegramKeyboards.js";
+import { launchCampaignUrl, sendTelegramChannelMessage } from "./telegramBroadcast.js";
 
 type CampaignRow = {
   id: string;
   project_name: string | null;
   project_handle: string | null;
+  promo_ticker?: string | null;
+  project_url?: string | null;
   total_budget_usdc: number | string;
   remaining_budget_usdc: number | string;
   status: string;
@@ -45,6 +44,30 @@ function campaignTitle(row: { project_name?: string | null; project_handle?: str
   return (row.project_name ?? row.project_handle ?? "RaidHive campaign").trim();
 }
 
+type CampaignBroadcastMeta = Pick<
+  CampaignRow,
+  "project_name" | "project_handle" | "promo_ticker" | "project_url"
+>;
+
+function broadcastTitleHtml(row: CampaignBroadcastMeta): string {
+  const name = escapeHtml(campaignTitle(row));
+  const ticker = dollarTickerLabel(row.promo_ticker);
+  if (ticker) return `<b>${escapeHtml(ticker)}</b> · <b>${name}</b>`;
+  return `<b>${name}</b>`;
+}
+
+function bountyCtaLabel(row: CampaignBroadcastMeta, verb: string): string {
+  const ticker = dollarTickerLabel(row.promo_ticker);
+  if (ticker) return `${verb} ${ticker} →`;
+  return `${verb} →`;
+}
+
+function projectLinkLine(projectUrl: string | null | undefined): string {
+  const url = projectUrl?.trim();
+  if (!url) return "";
+  return `🌐 ${escapeHtml(url)}`;
+}
+
 function usd(amount: number): string {
   return amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -56,7 +79,7 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
 
   const row = await supabase
     .from("campaigns")
-    .select("id, project_name, project_handle, total_budget_usdc, status")
+    .select("id, project_name, project_handle, promo_ticker, project_url, total_budget_usdc, status")
     .eq("id", campaignId)
     .maybeSingle();
   if (row.error) throwDb(row.error, "load campaign for funded broadcast");
@@ -64,23 +87,28 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
 
   const camp = row.data as CampaignRow;
   const budget = asUsdc(camp.total_budget_usdc);
-  const name = campaignTitle(camp);
 
   const text = [
     "<b>New USDC Bounty Live</b>",
     "",
-    `<b>${escapeHtml(name)}</b> is live with <b>$${usd(budget)} USDC</b> for original creator work.`,
+    `${broadcastTitleHtml(camp)} is live with <b>$${usd(budget)} USDC</b> for original creator work.`,
+    projectLinkLine(camp.project_url),
     "",
     `<b>$RHIVE Silver</b> holders: ${RHIVE_SILVER_EARLY_MINUTES} min after Gold VIP window.`,
     `<b>$RHIVE Gold</b> holders: ${RHIVE_GOLD_VIP_MINUTES} min VIP head start (enable perks in app).`,
     "",
     "Creators: submit original deliverables only (no paid likes, follows, or reposts).",
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   await sendTelegramChannelMessage(text, {
-    buttons: withEcosystemFooter([
-      [{ text: "🎯 View bounty →", url: raidCampaignUrl(campaignId), style: "danger" }],
-    ]),
+    buttons: bountyCampaignBroadcastKeyboard({
+      campaignId,
+      promoTicker: camp.promo_ticker,
+      projectUrl: camp.project_url,
+      ctaText: `🎯 ${bountyCtaLabel(camp, "View bounty")}`,
+    }),
   });
 }
 
@@ -89,7 +117,7 @@ export async function maybeBroadcastCampaignLowBudget(campaignId: string): Promi
   const row = await supabase
     .from("campaigns")
     .select(
-      "id, project_name, project_handle, total_budget_usdc, remaining_budget_usdc, status, tg_low_budget_broadcast_at",
+      "id, project_name, project_handle, promo_ticker, project_url, total_budget_usdc, remaining_budget_usdc, status, tg_low_budget_broadcast_at",
     )
     .eq("id", campaignId)
     .maybeSingle();
@@ -108,21 +136,26 @@ export async function maybeBroadcastCampaignLowBudget(campaignId: string): Promi
   if (!claimed) return;
 
   const camp = row.data as CampaignRow;
-  const name = campaignTitle(camp);
   const usedPct = 100 - remainingPct;
 
   const text = [
     "<b>80% of Bounty Slots Claimed</b>",
     "",
-    `<b>${escapeHtml(name)}</b> is <b>${usedPct.toFixed(0)}% funded</b> — only <b>$${usd(remaining)} USDC</b> left.`,
+    `${broadcastTitleHtml(camp)} is <b>${usedPct.toFixed(0)}% funded</b> — only <b>$${usd(remaining)} USDC</b> left.`,
     "",
     "Last chance to submit original work before this bounty closes.",
-  ].join("\n");
+    projectLinkLine(camp.project_url),
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   await sendTelegramChannelMessage(text, {
-    buttons: withEcosystemFooter([
-      [{ text: "⚡ Submit work →", url: raidCampaignUrl(campaignId), style: "danger" }],
-    ]),
+    buttons: bountyCampaignBroadcastKeyboard({
+      campaignId,
+      promoTicker: camp.promo_ticker,
+      projectUrl: camp.project_url,
+      ctaText: `⚡ ${bountyCtaLabel(camp, "Submit work")}`,
+    }),
   });
 }
 
@@ -175,7 +208,7 @@ async function completionEarnings(campaignId: string): Promise<{
 export async function maybeBroadcastCampaignCompleted(campaignId: string): Promise<void> {
   const row = await supabase
     .from("campaigns")
-    .select("id, project_name, project_handle, status, tg_completed_broadcast_at")
+    .select("id, project_name, project_handle, promo_ticker, project_url, status, tg_completed_broadcast_at")
     .eq("id", campaignId)
     .maybeSingle();
   if (row.error) throwDb(row.error, "load campaign for completed broadcast");
@@ -185,13 +218,13 @@ export async function maybeBroadcastCampaignCompleted(campaignId: string): Promi
   const claimed = await claimCampaignBroadcast(campaignId, "tg_completed_broadcast_at");
   if (!claimed) return;
 
-  const name = campaignTitle(row.data);
+  const camp = row.data as CampaignBroadcastMeta;
   const stats = await completionEarnings(campaignId);
 
   const lines = [
     "<b>Bounty Completed &amp; Paid Out</b>",
     "",
-    `<b>${escapeHtml(name)}</b> has finished.`,
+    `${broadcastTitleHtml(camp)} has finished.`,
     "",
     `<b>$${usd(stats.totalPaidUsdc)} USDC</b> earned across <b>${stats.raiderCount}</b> raider${stats.raiderCount === 1 ? "" : "s"}.`,
   ];
@@ -205,10 +238,17 @@ export async function maybeBroadcastCampaignCompleted(campaignId: string): Promi
 
     lines.push("", "Social proof: real USDC creator bounties on RaidHive.");
 
+  const completedLink = projectLinkLine(camp.project_url);
+  if (completedLink) lines.splice(3, 0, completedLink);
+
   await sendTelegramChannelMessage(lines.join("\n"), {
-    buttons: withEcosystemFooter([
-      [{ text: "🚀 Launch a pool →", url: launchCampaignUrl(), style: "danger" }],
-    ]),
+    buttons: bountyCampaignBroadcastKeyboard({
+      campaignId,
+      promoTicker: camp.promo_ticker,
+      projectUrl: camp.project_url,
+      ctaText: "🚀 Launch a pool →",
+      ctaUrl: launchCampaignUrl(),
+    }),
   });
 }
 

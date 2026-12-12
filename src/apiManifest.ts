@@ -47,6 +47,7 @@ export const ROUTE_MANIFEST = [
   "GET /api/founders/flags",
   "GET /api/founders/performance",
   "GET /api/campaigns/browse",
+  "GET /api/campaigns/launch-config",
   "POST /api/campaigns/launch",
   "GET /api/payouts/receipts",
   "GET /api/notifications",

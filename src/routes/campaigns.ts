@@ -22,7 +22,17 @@ import {
   inspectDepositTransaction,
   loadFounderLinkedWallet,
 } from "../lib/campaignDeposit.js";
+import {
+  CAMPAIGN_EXTEND_EXTRA_HOURS,
+  CAMPAIGN_LAUNCH_DURATION_OPTIONS,
+  DEFAULT_CAMPAIGN_LAUNCH_DURATION_HOURS,
+  parseExtendExtraHours,
+  parseLaunchDurationHours,
+  type CampaignExtendExtraHours,
+} from "../lib/campaignDuration.js";
 import { mapPublicCampaign, PUBLIC_CAMPAIGN_COLUMNS } from "../lib/campaignPublic.js";
+import { parseOptionalProjectUrl } from "../lib/projectUrl.js";
+import { parseOptionalPromoTicker } from "../lib/promoTicker.js";
 import { validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { campaignsLaunchLimiter } from "../middleware/rateLimits.js";
@@ -37,6 +47,15 @@ const router = Router();
 
 const browseLimit = z.coerce.number().int().min(1).max(50).default(30);
 const CampaignId = z.string().uuid();
+
+router.get("/launch-config", publicCacheSeconds(3600), (_req, res) => {
+  res.json({
+    ok: true,
+    durationOptions: CAMPAIGN_LAUNCH_DURATION_OPTIONS,
+    defaultDurationHours: DEFAULT_CAMPAIGN_LAUNCH_DURATION_HOURS,
+    minPoolUsdc: 50,
+  });
+});
 
 router.get("/browse", publicCacheSeconds(30), async (req, res, next) => {
   try {
@@ -142,7 +161,11 @@ function parseTemplateDeleteId(body: unknown): string {
 }
 const DraftId = z.string().uuid();
 const campaignDraft = z.record(z.unknown());
-const extraHours = z.union([z.literal(24), z.literal(48), z.literal(72)]);
+const extraHours = z.union([
+  z.literal(CAMPAIGN_EXTEND_EXTRA_HOURS[0]),
+  z.literal(CAMPAIGN_EXTEND_EXTRA_HOURS[1]),
+  z.literal(CAMPAIGN_EXTEND_EXTRA_HOURS[2]),
+]);
 
 const launchInput = z
   .object({
@@ -152,8 +175,8 @@ const launchInput = z
     project_handle: z.string().trim().max(64).optional(),
     totalBudgetUsdc: z.coerce.number().positive().max(1_000_000).optional(),
     total_budget_usdc: z.coerce.number().positive().max(1_000_000).optional(),
-    durationHours: z.coerce.number().int().min(1).max(24 * 14).optional(),
-    duration_hours: z.coerce.number().int().min(1).max(24 * 14).optional(),
+    durationHours: z.coerce.number().int().optional(),
+    duration_hours: z.coerce.number().int().optional(),
     endsAt: z.string().datetime().optional(),
     ends_at: z.string().datetime().optional(),
     minFollowers: z.coerce.number().int().min(0).max(1_000_000).optional(),
@@ -176,6 +199,16 @@ const launchInput = z
     boost_fee_usdc: z.coerce.number().nonnegative().max(100_000).optional(),
     draftId: z.string().uuid().optional(),
     draft_id: z.string().uuid().optional(),
+    promoTicker: z.string().trim().max(16).optional(),
+    promo_ticker: z.string().trim().max(16).optional(),
+    tokenTicker: z.string().trim().max(16).optional(),
+    token_ticker: z.string().trim().max(16).optional(),
+    tickerOrHashtag: z.string().trim().max(80).optional(),
+    ticker_or_hashtag: z.string().trim().max(80).optional(),
+    projectUrl: z.string().trim().max(2048).optional(),
+    project_url: z.string().trim().max(2048).optional(),
+    projectLink: z.string().trim().max(2048).optional(),
+    project_link: z.string().trim().max(2048).optional(),
   })
   .strict();
 
@@ -196,7 +229,7 @@ function parseLaunchBody(body: unknown) {
 
   let endsAt = raw.endsAt ?? raw.ends_at;
   if (!endsAt) {
-    const hours = raw.durationHours ?? raw.duration_hours ?? 72;
+    const hours = parseLaunchDurationHours(raw.durationHours ?? raw.duration_hours);
     endsAt = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
   }
 
@@ -222,9 +255,24 @@ function parseLaunchBody(body: unknown) {
   const minFollowersRaw = raw.minFollowers ?? raw.min_followers ?? 0;
   const minFollowers = requiresXPost ? minFollowersRaw : 0;
 
+  const promoTickerRaw =
+    raw.promoTicker ??
+    raw.promo_ticker ??
+    raw.tokenTicker ??
+    raw.token_ticker ??
+    raw.tickerOrHashtag ??
+    raw.ticker_or_hashtag;
+  const promoTicker = parseOptionalPromoTicker(promoTickerRaw ?? null);
+
+  const projectUrlRaw =
+    raw.projectUrl ?? raw.project_url ?? raw.projectLink ?? raw.project_link;
+  const projectUrl = parseOptionalProjectUrl(projectUrlRaw ?? null);
+
   return {
     projectName,
     projectHandle,
+    promoTicker,
+    projectUrl,
     totalBudgetUsdc: asUsdc(totalBudgetUsdc),
     boostFeeUsdc,
     bundleBoostFeeUsdc: boostFeeUsdc,
@@ -252,6 +300,8 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
       requiresXPost: body.requiresXPost,
       disclosureRequired: body.disclosureRequired,
       complianceAcknowledged: body.complianceAcknowledged,
+      tickerOrHashtag: body.promoTicker ? `$${body.promoTicker}` : undefined,
+      projectUrl: body.projectUrl ?? undefined,
     });
     const founderCtx = await getRhivePerksContext(user.id);
     const founderTier: RhiveTier = founderCtx.activeTier ?? "starter";
@@ -273,6 +323,8 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
         status: launchStatus,
         project_name: body.projectName,
         project_handle: body.projectHandle,
+        promo_ticker: body.promoTicker,
+        project_url: body.projectUrl,
         total_budget_usdc: body.totalBudgetUsdc,
         platform_fee_usdc: launchFees.platformFeeUsdc,
         boost_fee_usdc: body.boostFeeUsdc,
@@ -648,7 +700,7 @@ function assertEndedWithBudget(campaign: Campaign): void {
   }
 }
 
-async function extendOwnedCampaign(userId: string, campaign: Campaign, hours: 24 | 48 | 72) {
+async function extendOwnedCampaign(userId: string, campaign: Campaign, hours: CampaignExtendExtraHours) {
   const endsAt = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase
     .from("campaigns")
@@ -914,7 +966,7 @@ router.post("/extend", async (req, res, next) => {
     );
     const campaign = await ownedCampaign(user.id, body.campaignId);
     assertEndedWithBudget(campaign);
-    const hours = body.extraHours ?? 24;
+    const hours = parseExtendExtraHours(body.extraHours ?? 24);
     const data = await extendOwnedCampaign(user.id, campaign, hours);
     res.json({ ok: true, campaign: data, feeUsdc: 0 });
   } catch (error) {
@@ -951,7 +1003,7 @@ router.post("/expire-action", async (req, res, next) => {
 
     if (body.action === "extend") {
       if (!body.extraHours) throw new HttpError(400, "Invalid request");
-      const data = await extendOwnedCampaign(user.id, campaign, body.extraHours);
+      const data = await extendOwnedCampaign(user.id, campaign, parseExtendExtraHours(body.extraHours));
       res.json({ ok: true, campaign: data, feeUsdc: 0 });
       return;
     }

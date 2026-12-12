@@ -1,9 +1,10 @@
 import { asUsdc } from "../config.js";
 import { BOUNTY_CATEGORY_LABELS, type BountyCategory } from "./bountyCategories.js";
+import { dollarTickerLabel } from "./promoTicker.js";
 import { xPostPolicyLabel } from "./bountySubmissionPolicy.js";
 
 export const PUBLIC_CAMPAIGN_COLUMNS =
-  "id, status, project_name, project_handle, project_brief, deliverable_requirements, requires_x_post, disclosure_required, min_followers, base_rates, remaining_budget_usdc, total_budget_usdc, ends_at, created_at";
+  "id, status, project_name, project_handle, promo_ticker, project_url, project_brief, deliverable_requirements, requires_x_post, disclosure_required, min_followers, base_rates, remaining_budget_usdc, total_budget_usdc, ends_at, created_at";
 
 export type CampaignBrowseRow = Record<string, unknown>;
 
@@ -21,6 +22,8 @@ export function mapPublicCampaign(row: CampaignBrowseRow) {
     status: row.status,
     projectName: row.project_name ?? null,
     projectHandle: row.project_handle ?? null,
+    promoTicker: dollarTickerLabel(row.promo_ticker as string | null | undefined),
+    projectUrl: (row.project_url as string | null | undefined) ?? null,
     projectBrief: row.project_brief ?? "",
     deliverableRequirements: row.deliverable_requirements ?? "",
     requiresXPost: row.requires_x_post === true,

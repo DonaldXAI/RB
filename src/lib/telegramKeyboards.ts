@@ -1,8 +1,10 @@
 import { config } from "../config.js";
+import { dollarTickerLabel } from "./promoTicker.js";
 import type { InlineButton } from "../services/telegramBroadcast.js";
 import {
   buyRhiveUrl,
   publicRaidhiveOrigin,
+  raidCampaignUrl,
 } from "../services/telegramBroadcast.js";
 
 const KICKOFFIQ_URL = "https://kickoffiq.com";
@@ -26,6 +28,37 @@ export function raidHiveEcosystemKeyboard(): InlineButton[][] {
 }
 
 /** Blue + green 2×2, then optional full-width red row (matches common buy-bot / shop layouts). */
+/** Bounty channel post: ecosystem tiles, optional founder site, red CTA last. */
+export function bountyCampaignBroadcastKeyboard(input: {
+  campaignId: string;
+  promoTicker?: string | null;
+  projectUrl?: string | null;
+  ctaText: string;
+  /** Defaults to raid detail page for `campaignId`. */
+  ctaUrl?: string;
+}): InlineButton[][] {
+  const rows = [...raidHiveEcosystemKeyboard()];
+  const site = input.projectUrl?.trim();
+  const ticker = dollarTickerLabel(input.promoTicker ?? null);
+  if (site) {
+    rows.push([
+      {
+        text: ticker ? `🌐 ${ticker} site` : "🌐 Project site",
+        url: site,
+        style: "primary",
+      },
+    ]);
+  }
+  rows.push([
+    {
+      text: input.ctaText,
+      url: input.ctaUrl ?? raidCampaignUrl(input.campaignId),
+      style: "danger",
+    },
+  ]);
+  return rows;
+}
+
 export function withEcosystemFooter(primary: InlineButton[][]): InlineButton[][] {
   const ecosystem = raidHiveEcosystemKeyboard();
   if (!primary.length) return ecosystem;
