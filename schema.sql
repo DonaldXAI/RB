@@ -18,7 +18,7 @@ create table public.profiles (
   available_usdc numeric not null default 0 check (available_usdc >= 0),
   pending_usdc numeric not null default 0 check (pending_usdc >= 0),
   strikes integer not null default 0 check (strikes >= 0),
-  badge_multiplier numeric not null default 1 check (badge_multiplier between 1 and 2),
+  badge_multiplier numeric not null default 1 check (badge_multiplier between 0.5 and 2),
   referred_by uuid references public.profiles (id) on delete set null,
   last_ip text,
   created_at timestamptz not null default now()

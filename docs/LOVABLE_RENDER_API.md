@@ -458,7 +458,8 @@ Failure (**400**): `{ "error": "…", "recovery": { "stillAwaitingDeposit": true
 
 | Field | Meaning |
 |-------|---------|
-| `xBadgeType` | `gold` \| `blue` \| `grey` \| `none` — X/Premium/org icon only; affects **pay multiplier**, not RaidHive approval |
+| `xBadgeType` | `gold` \| `blue` \| `grey` \| `none` — X icon tier; drives **`badgeMultiplier`** pay only, not RaidHive approval |
+| `badgeMultiplier` | `0.5` no X badge (`none`), `1.0` verified X (`blue`), `2.0` gold / org (`gold`, `grey`). Applied as `categoryRate × badgeMultiplier × rhiveMultiplier` (RHIVE optional) |
 | `raidHiveVerified` | `true` after full eligibility (`verification_status === "verified"`) — show **RaidHive logo** seal |
 | `badges` | Array to render: `{ kind: "x", variant: "blue" }` and/or `{ kind: "raidhive" }` |
 

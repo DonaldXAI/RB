@@ -99,7 +99,7 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
     if (!xUsername) throw new HttpError(400, "Set your X username before submitting work");
 
     const multiplier = asUsdc(profileResult.data?.badge_multiplier ?? 1);
-    if (multiplier < 1 || multiplier > 2) throw new HttpError(409, "Badge multiplier is out of range");
+    if (multiplier < 0.5 || multiplier > 2) throw new HttpError(409, "Badge multiplier is out of range");
 
     const existing = await supabase
       .from("submissions")

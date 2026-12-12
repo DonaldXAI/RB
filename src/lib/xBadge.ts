@@ -1,11 +1,12 @@
 import { asUsdc, supabase, throwDb } from "../config.js";
 import type { XBadgeType } from "../services/twitter.js";
 
+/** Pay vs founder category rate (before optional $RHIVE perks). */
 const MULTIPLIERS: Record<XBadgeType, number> = {
   gold: 2,
-  blue: 1.5,
-  grey: 1.25,
-  none: 1,
+  blue: 1,
+  grey: 2,
+  none: 0.5,
 };
 
 export function badgePayMultiplier(badgeType: XBadgeType): number {
