@@ -97,6 +97,19 @@ export function initialAddonFulfillment(ids: AdAddonId[]): AdAddonFulfillmentMap
   return map;
 }
 
+export type AdAddonFulfillmentPayload = AdAddonFulfillmentMap & { promoXUrl?: string };
+
+/** Stored in `addon_fulfillment` jsonb (add-on statuses + optional promo metadata). */
+export function buildAddonFulfillment(
+  ids: AdAddonId[],
+  extras?: { promoXUrl?: string },
+): AdAddonFulfillmentPayload {
+  const map: AdAddonFulfillmentPayload = { ...initialAddonFulfillment(ids) };
+  const x = extras?.promoXUrl?.trim();
+  if (x) map.promoXUrl = x;
+  return map;
+}
+
 export function addonQuoteLines(ids: AdAddonId[]): Array<{ id: AdAddonId; label: string; priceUsdc: number }> {
   return ids.map((id) => ({
     id,

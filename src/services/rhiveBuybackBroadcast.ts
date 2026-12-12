@@ -1,5 +1,6 @@
 import { asUsdc, supabase, throwDb } from "../config.js";
-import { buyRhiveUrl, sendTelegramChannelMessage, solscanTxUrl } from "./telegramBroadcast.js";
+import { withEcosystemFooter } from "../lib/telegramKeyboards.js";
+import { sendTelegramChannelMessage, solscanTxUrl } from "./telegramBroadcast.js";
 
 export type BuybackReceiptInput = {
   periodStart: string;
@@ -68,12 +69,7 @@ export async function broadcastBuybackReceipt(receiptId: string): Promise<boolea
   ].join("\n");
 
   const sent = await sendTelegramChannelMessage(text, {
-    buttons: [
-      [
-        { text: "Verify on Solscan →", url: solscanTxUrl(tx) },
-        { text: "Buy $RHIVE →", url: buyRhiveUrl() },
-      ],
-    ],
+    buttons: withEcosystemFooter([[{ text: "🔥 Verify burn on Solscan", url: solscanTxUrl(tx) }]]),
   });
 
   if (sent.ok) {

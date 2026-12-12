@@ -5,6 +5,7 @@ import {
   AD_ADDON_CATALOG,
   parseAdAddonIds,
 } from "../lib/adAddons.js";
+import { promoTickerFromHeadline, sponsorAdKeyboard } from "../lib/telegramKeyboards.js";
 import { pinTelegramChannelMessage, sendTelegramChannelMessage } from "./telegramBroadcast.js";
 
 type AdBookingRow = {
@@ -36,10 +37,10 @@ function addonIds(row: AdBookingRow): AdAddonId[] {
   }
 }
 
-function fulfillmentMap(row: AdBookingRow): AdAddonFulfillmentMap {
+function fulfillmentMap(row: AdBookingRow): AdAddonFulfillmentMap & { promoXUrl?: string } {
   const raw = row.addon_fulfillment;
   if (!raw || typeof raw !== "object") return {};
-  return raw as AdAddonFulfillmentMap;
+  return raw as AdAddonFulfillmentMap & { promoXUrl?: string };
 }
 
 async function saveFulfillment(bookingId: string, map: AdAddonFulfillmentMap): Promise<void> {
@@ -116,12 +117,15 @@ export async function runAdBannerGoLivePromos(bookingId: string): Promise<void> 
       throwDb(claimed.error, "claim telegram ad promo");
     }
     if (claimed.data) {
-      const title = escapeHtml((booking.headline ?? "Sponsored project").trim());
+      const headlineRaw = (booking.headline ?? "Sponsored project").trim();
+      const title = escapeHtml(headlineRaw);
+      const ticker = escapeHtml(promoTickerFromHeadline(headlineRaw));
       const target = booking.target_url?.trim() ?? "";
+      const promoXUrl = fulfillment.promoXUrl?.trim();
       const text = [
         "<b>Homepage spotlight</b> <i>(sponsored)</i>",
         "",
-        `<b>${title}</b>`,
+        `<b>${ticker}</b> · <b>${title}</b>`,
         target ? `→ ${escapeHtml(target)}` : "",
         "",
         "Live now on raidhive.xyz homepage banners.",
@@ -130,7 +134,11 @@ export async function runAdBannerGoLivePromos(bookingId: string): Promise<void> 
         .join("\n");
 
       const sent = await sendTelegramChannelMessage(text, {
-        buttons: target ? [[{ text: "Open →", url: target }]] : undefined,
+        buttons: sponsorAdKeyboard({
+          headline: headlineRaw,
+          websiteUrl: target || null,
+          xUrl: promoXUrl ?? null,
+        }),
       });
 
       if (sent.ok) {

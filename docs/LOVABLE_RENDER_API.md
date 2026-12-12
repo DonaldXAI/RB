@@ -42,12 +42,12 @@
 | `GET /api/ads/addons` | Public add-ons + **`maxListTotalUsdc`** (435 list max) — **do not hardcode** client caps; pay **`totalUsdc`** from reserve/book |
 | **Statuses** | API: `reserved` (15m hold), **`scheduled`** (paid, future start), `queued` (paid, waiting for a visible slot), `active`, `completed`… — **`booked` is not stored**; use `reserved` or `uiPhase` on `GET /api/ads/my-ads` |
 | `POST /api/ads/reserve` | Auth: `{ startDate: "YYYY-MM-DD", addons?: string[] }` — **15 min** hold; `totalUsdc` |
-| `POST /api/ads/book` | Auth: same `startDate` + creative + `txSignature` — banner runs **24h from midnight UTC** on that day |
+| `POST /api/ads/book` | Auth: `startDate` + `headline` (include **`$TICKER`**, e.g. `$ACME`) + `imageUrl` + `targetUrl` (founder **website**) + optional **`promoXUrl`** (https X profile) + `txSignature` — banner runs **24h from midnight UTC** on that day |
 | `POST /api/ads/:id/impression` | Count view — backend only increments **`active`** bookings (~12/min/IP) |
 | `GET /api/click-links/:bookingId` | **Canonical ad click** — JSON `{ ok, targetUrl, clicks }` then client navigates (~24/min/IP) |
 | `POST /api/ads/clicks`, `GET`/`POST /api/ads/:id/click` | **410** — use click-links only |
 
-**UI:** Spaces **01–03** = live banners (`visible[]`). **04–06** = queued (`queue[]`). Grey **booked**, highlight **available**. User does not pick a slot number — next opening is automatic after reserve + pay. Upload banner to storage → `imageUrl` (https). Map project name → `headline`.
+**UI:** Spaces **01–03** = live banners (`visible[]`). **04–06** = queued (`queue[]`). Grey **booked**, highlight **available**. User does not pick a slot number — next opening is automatic after reserve + pay. Upload banner to storage → `imageUrl` (https). **`headline`:** project name + **`$TICKER`** for Telegram promos. **`targetUrl`:** main site. **`promoXUrl`:** optional `https://x.com/...` when Telegram channel boost add-on is selected (second button beside site).
 
 ### $RHIVE tiers (RaidHive only)
 
@@ -83,12 +83,13 @@
 
 **SQL:** `sql/campaign_telegram_broadcasts.sql`, `sql/rhive_buyback_receipts.sql`
 
-| Event | Trigger | Button |
+| Event | Trigger | Buttons |
 |-------|---------|--------|
-| New raid funded | `verify-deposit` → campaign `active` | Join Raid → `raidhive.xyz/raids/<id>` |
-| Pool ~80% full | verified raid when `remaining ≤ 20%` of budget | Grab Last Slots → same URL |
-| Raid completed | campaign `status=completed` | Launch a Campaign → founders URL |
-| Sunday buyback | Cron + pending `rhive_buyback_receipts` row | Solscan + token.raidhive.xyz |
+| New raid funded | `verify-deposit` → campaign `active` | Row 1: **View bounty** → raid URL. Rows 2–3: **2×2 ecosystem** — `token.raidhive.xyz` (`$RHIVE`), `raidhive.xyz`, KickoffIQ, @RaidHive on X |
+| Pool ~80% full | verified raid when `remaining ≤ 20%` of budget | Row 1: **Submit work**. Same **2×2 ecosystem** footer |
+| Raid completed | campaign `status=completed` | Row 1: **Launch a pool**. Same footer |
+| Sunday buyback | Cron + pending `rhive_buyback_receipts` row | Row 1: **Solscan** tx. Same footer |
+| Founder ad (Telegram boost) | Booking goes `active` + add-on | Row 1: **`$TICKER` Site** + **`𝕏 $TICKER`** (from `headline` / `promoXUrl`). Same ecosystem footer |
 
 **Bot:** Telegram bot must be **admin** on the channel (`TELEGRAM_CHANNEL_ID`). **Admin:** `POST /api/admin/rhive/buyback-receipt` (optional `broadcastNow: true`); revenue helper `GET /api/admin/rhive/revenue-summary?periodStart=&periodEnd=`.
 

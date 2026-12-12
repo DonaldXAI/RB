@@ -18,7 +18,7 @@ import {
   AD_BANNER_BOOKING_STATUSES,
   addonQuoteLines,
   enrichAdBookingRow,
-  initialAddonFulfillment,
+  buildAddonFulfillment,
   maxAdAddonsUsdc,
   maxAdListTotalUsdc,
   parseAdAddonIds,
@@ -270,6 +270,7 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
           headline: z.string().trim().min(1).max(80),
           imageUrl: httpsUrl,
           targetUrl: httpsUrl,
+          promoXUrl: httpsUrl.optional(),
           txSignature,
           addons: z.array(z.string().trim().min(1)).max(8).optional(),
         })
@@ -300,7 +301,7 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
       p_tx_signature: body.txSignature,
       p_price_usdc: quote.totalUsdc,
       p_addons: addonIds,
-      p_addon_fulfillment: initialAddonFulfillment(addonIds),
+      p_addon_fulfillment: buildAddonFulfillment(addonIds, { promoXUrl: body.promoXUrl }),
       p_start_date: startDate,
     });
     if (booked.error) throwDb(booked.error, "book ad");
