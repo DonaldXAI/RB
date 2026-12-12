@@ -1,7 +1,10 @@
 import { config } from "../config.js";
 import { canonicalPublicOrigin } from "../lib/canonicalOrigin.js";
 
-export type InlineButton = { text: string; url: string };
+/** Bot API 9.4+ `style` — blue / green / red tiles (older Telegram clients ignore). */
+export type TelegramButtonStyle = "primary" | "success" | "danger";
+
+export type InlineButton = { text: string; url: string; style?: TelegramButtonStyle };
 
 type SendOptions = {
   parseMode?: "HTML" | "Markdown";
@@ -52,7 +55,11 @@ export async function sendTelegramChannelMessage(
   if (options?.buttons?.length) {
     body.reply_markup = {
       inline_keyboard: options.buttons.map((row) =>
-        row.map((button) => ({ text: button.text, url: button.url })),
+        row.map((button) => {
+          const entry: Record<string, string> = { text: button.text, url: button.url };
+          if (button.style) entry.style = button.style;
+          return entry;
+        }),
       ),
     };
   }

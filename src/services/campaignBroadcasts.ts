@@ -78,7 +78,9 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
   ].join("\n");
 
   await sendTelegramChannelMessage(text, {
-    buttons: withEcosystemFooter([[{ text: "🎯 View bounty →", url: raidCampaignUrl(campaignId) }]]),
+    buttons: withEcosystemFooter([
+      [{ text: "🎯 View bounty →", url: raidCampaignUrl(campaignId), style: "danger" }],
+    ]),
   });
 }
 
@@ -118,7 +120,9 @@ export async function maybeBroadcastCampaignLowBudget(campaignId: string): Promi
   ].join("\n");
 
   await sendTelegramChannelMessage(text, {
-    buttons: withEcosystemFooter([[{ text: "⚡ Submit work →", url: raidCampaignUrl(campaignId) }]]),
+    buttons: withEcosystemFooter([
+      [{ text: "⚡ Submit work →", url: raidCampaignUrl(campaignId), style: "danger" }],
+    ]),
   });
 }
 
@@ -202,7 +206,9 @@ export async function maybeBroadcastCampaignCompleted(campaignId: string): Promi
     lines.push("", "Social proof: real USDC creator bounties on RaidHive.");
 
   await sendTelegramChannelMessage(lines.join("\n"), {
-    buttons: withEcosystemFooter([[{ text: "🚀 Launch a pool →", url: launchCampaignUrl() }]]),
+    buttons: withEcosystemFooter([
+      [{ text: "🚀 Launch a pool →", url: launchCampaignUrl(), style: "danger" }],
+    ]),
   });
 }
 

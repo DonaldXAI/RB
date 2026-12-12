@@ -11,23 +11,30 @@ export function officialXProfileUrl(): string {
   return `https://x.com/${config.OFFICIAL_X_USERNAME}`;
 }
 
-/** Standard 2×2 footer on RaidHive channel posts (like buy-bot layouts). */
+/** Standard 2×2 footer — blue row, green row (Telegram inline keyboard styling). */
 export function raidHiveEcosystemKeyboard(): InlineButton[][] {
   return [
     [
-      { text: "🪙 $RHIVE", url: buyRhiveUrl() },
-      { text: "🐝 USDC Bounties", url: publicRaidhiveOrigin() },
+      { text: "🪙 $RHIVE", url: buyRhiveUrl(), style: "primary" },
+      { text: "🐝 USDC Bounties", url: publicRaidhiveOrigin(), style: "primary" },
     ],
     [
-      { text: "⚽ KickoffIQ", url: KICKOFFIQ_URL },
-      { text: `𝕏 @${config.OFFICIAL_X_USERNAME}`, url: officialXProfileUrl() },
+      { text: "⚽ KickoffIQ", url: KICKOFFIQ_URL, style: "success" },
+      { text: `𝕏 @${config.OFFICIAL_X_USERNAME}`, url: officialXProfileUrl(), style: "success" },
     ],
   ];
 }
 
+/** Blue + green 2×2, then optional full-width red row (matches common buy-bot / shop layouts). */
 export function withEcosystemFooter(primary: InlineButton[][]): InlineButton[][] {
-  if (!primary.length) return raidHiveEcosystemKeyboard();
-  return [...primary, ...raidHiveEcosystemKeyboard()];
+  const ecosystem = raidHiveEcosystemKeyboard();
+  if (!primary.length) return ecosystem;
+  const ctaRow = primary.length === 1 && primary[0]?.length === 1 ? primary[0] : primary.flat();
+  if (ctaRow.length === 1) {
+    const btn = ctaRow[0]!;
+    return [...ecosystem, [{ ...btn, style: btn.style ?? "danger" }]];
+  }
+  return [...ecosystem, ...primary.map((row) => row.map((b) => ({ ...b, style: b.style ?? "danger" })))];
 }
 
 const X_HOST = /^(x\.com|twitter\.com|www\.x\.com|www\.twitter\.com)$/i;
@@ -75,9 +82,9 @@ export function sponsorAdKeyboard(input: {
   else xProfile = xUrlFromHeadline(input.headline);
 
   const sponsorRow: InlineButton[] = [];
-  if (website) sponsorRow.push({ text: `🌐 ${ticker} Site`, url: website });
-  if (xProfile) sponsorRow.push({ text: `𝕏 ${ticker}`, url: xProfile });
+  if (website) sponsorRow.push({ text: `🌐 ${ticker} Site`, url: website, style: "primary" });
+  if (xProfile) sponsorRow.push({ text: `𝕏 ${ticker}`, url: xProfile, style: "primary" });
 
-  const primary: InlineButton[][] = sponsorRow.length ? [sponsorRow] : [];
-  return withEcosystemFooter(primary);
+  if (!sponsorRow.length) return raidHiveEcosystemKeyboard();
+  return [sponsorRow, ...raidHiveEcosystemKeyboard()];
 }

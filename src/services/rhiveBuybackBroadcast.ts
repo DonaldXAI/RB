@@ -69,7 +69,9 @@ export async function broadcastBuybackReceipt(receiptId: string): Promise<boolea
   ].join("\n");
 
   const sent = await sendTelegramChannelMessage(text, {
-    buttons: withEcosystemFooter([[{ text: "🔥 Verify burn on Solscan", url: solscanTxUrl(tx) }]]),
+    buttons: withEcosystemFooter([
+      [{ text: "🔥 Verify burn on Solscan", url: solscanTxUrl(tx), style: "danger" }],
+    ]),
   });
 
   if (sent.ok) {
