@@ -16,6 +16,9 @@ export const CAMPAIGN_LAUNCH_DURATION_OPTIONS: ReadonlyArray<{ hours: CampaignLa
   ];
 
 /** Extra time when extending an ended pool with budget left (not full-week extend). */
+/** After pool timer ends with budget left — extend only (no founder refund). */
+export const CAMPAIGN_MAX_FOUNDER_END_EXTENSIONS = 2;
+
 export const CAMPAIGN_EXTEND_EXTRA_HOURS = [24, 48, 72] as const;
 
 export type CampaignExtendExtraHours = (typeof CAMPAIGN_EXTEND_EXTRA_HOURS)[number];

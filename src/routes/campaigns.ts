@@ -5,7 +5,6 @@ import {
   assertWalletAddress,
   clientIp,
   config,
-  GAS_FEE_USDC,
   HttpError,
   parseBody,
   parseParams,
@@ -25,6 +24,7 @@ import {
 import {
   CAMPAIGN_EXTEND_EXTRA_HOURS,
   CAMPAIGN_LAUNCH_DURATION_OPTIONS,
+  CAMPAIGN_MAX_FOUNDER_END_EXTENSIONS,
   DEFAULT_CAMPAIGN_LAUNCH_DURATION_HOURS,
   parseExtendExtraHours,
   parseLaunchDurationHours,
@@ -48,12 +48,18 @@ const router = Router();
 const browseLimit = z.coerce.number().int().min(1).max(50).default(30);
 const CampaignId = z.string().uuid();
 
+const CAMPAIGN_REFUND_DISABLED_MESSAGE =
+  "Founder refunds are disabled. Extend the pool (up to 2 times) or leave remaining USDC for creators.";
+
 router.get("/launch-config", publicCacheSeconds(3600), (_req, res) => {
   res.json({
     ok: true,
     durationOptions: CAMPAIGN_LAUNCH_DURATION_OPTIONS,
     defaultDurationHours: DEFAULT_CAMPAIGN_LAUNCH_DURATION_HOURS,
     minPoolUsdc: 50,
+    maxFounderEndExtensions: CAMPAIGN_MAX_FOUNDER_END_EXTENSIONS,
+    founderRefundsEnabled: false,
+    endExtensionExtraHours: [...CAMPAIGN_EXTEND_EXTRA_HOURS],
   });
 });
 
@@ -658,6 +664,7 @@ type Campaign = {
   bundle_boost_fee_usdc?: number | string;
   remaining_budget_usdc: number | string;
   ends_at: string;
+  founder_extend_count?: number | null;
 };
 
 async function ownedCampaign(founderId: string, campaignId: string): Promise<Campaign> {
@@ -701,30 +708,36 @@ function assertEndedWithBudget(campaign: Campaign): void {
 }
 
 async function extendOwnedCampaign(userId: string, campaign: Campaign, hours: CampaignExtendExtraHours) {
+  const used = Number(campaign.founder_extend_count ?? 0);
+  if (used >= CAMPAIGN_MAX_FOUNDER_END_EXTENSIONS) {
+    throw new HttpError(
+      409,
+      `This bounty pool can be extended at most ${CAMPAIGN_MAX_FOUNDER_END_EXTENSIONS} times. Unused USDC stays in escrow for creators.`,
+    );
+  }
   const endsAt = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase
     .from("campaigns")
-    .update({ status: "active", ends_at: endsAt })
+    .update({ status: "active", ends_at: endsAt, founder_extend_count: used + 1 })
     .eq("id", campaign.id)
     .eq("founder_id", userId)
+    .eq("founder_extend_count", used)
     .in("status", ["active", "expired"])
     .gt("remaining_budget_usdc", 0)
     .lte("ends_at", new Date().toISOString())
-    .select("id, status, ends_at, remaining_budget_usdc")
+    .select("id, status, ends_at, remaining_budget_usdc, founder_extend_count")
     .maybeSingle();
-  if (error) throwDb(error, "extend campaign");
-  if (!data) throw new HttpError(409, "Campaign could not be extended");
+  if (error) {
+    const msg = error.message.toLowerCase();
+    if (msg.includes("founder_extend_count") && msg.includes("does not exist")) {
+      console.warn("[campaigns] run sql/campaign_promo_ticker.sql for founder_extend_count");
+    }
+    throwDb(error, "extend campaign");
+  }
+  if (!data) {
+    throw new HttpError(409, "Campaign could not be extended (timer, budget, or extension limit).");
+  }
   return data;
-}
-
-async function queueOwnedRefund(userId: string, campaign: Campaign) {
-  const queued = await supabase.rpc("queue_campaign_refund", {
-    p_campaign_id: campaign.id,
-    p_user_id: userId,
-    p_gas_fee: GAS_FEE_USDC,
-  });
-  if (queued.error) throwDb(queued.error, "queue campaign refund");
-  return queued.data;
 }
 
 const verifyDepositFields = z.object({
@@ -968,23 +981,20 @@ router.post("/extend", async (req, res, next) => {
     assertEndedWithBudget(campaign);
     const hours = parseExtendExtraHours(body.extraHours ?? 24);
     const data = await extendOwnedCampaign(user.id, campaign, hours);
-    res.json({ ok: true, campaign: data, feeUsdc: 0 });
+    res.json({
+      ok: true,
+      campaign: data,
+      feeUsdc: 0,
+      extensionsUsed: data.founder_extend_count,
+      extensionsRemaining: Math.max(0, CAMPAIGN_MAX_FOUNDER_END_EXTENSIONS - Number(data.founder_extend_count ?? 0)),
+    });
   } catch (error) {
     next(error);
   }
 });
 
-router.post("/refund", async (req, res, next) => {
-  try {
-    const user = currentUser(req);
-    const body = parseBody(z.object({ campaignId: CampaignId }), req.body);
-    const campaign = await ownedCampaign(user.id, body.campaignId);
-    assertEndedWithBudget(campaign);
-    const payoutRequestId = await queueOwnedRefund(user.id, campaign);
-    res.json({ ok: true, payoutRequestId, gasFeeUsdc: GAS_FEE_USDC });
-  } catch (error) {
-    next(error);
-  }
+router.post("/refund", (_req, res) => {
+  res.status(410).json({ error: CAMPAIGN_REFUND_DISABLED_MESSAGE });
 });
 
 router.post("/expire-action", async (req, res, next) => {
@@ -993,23 +1003,22 @@ router.post("/expire-action", async (req, res, next) => {
     const body = parseBody(
       z.object({
         campaignId: CampaignId,
-        action: z.enum(["extend", "refund"]),
-        extraHours: extraHours.optional(),
+        action: z.enum(["extend"]),
+        extraHours: extraHours,
       }),
       req.body,
     );
     const campaign = await ownedCampaign(user.id, body.campaignId);
     assertEndedWithBudget(campaign);
 
-    if (body.action === "extend") {
-      if (!body.extraHours) throw new HttpError(400, "Invalid request");
-      const data = await extendOwnedCampaign(user.id, campaign, parseExtendExtraHours(body.extraHours));
-      res.json({ ok: true, campaign: data, feeUsdc: 0 });
-      return;
-    }
-
-    const payoutRequestId = await queueOwnedRefund(user.id, campaign);
-    res.json({ ok: true, payoutRequestId, gasFeeUsdc: GAS_FEE_USDC });
+    const data = await extendOwnedCampaign(user.id, campaign, parseExtendExtraHours(body.extraHours));
+    res.json({
+      ok: true,
+      campaign: data,
+      feeUsdc: 0,
+      extensionsUsed: data.founder_extend_count,
+      extensionsRemaining: Math.max(0, CAMPAIGN_MAX_FOUNDER_END_EXTENSIONS - Number(data.founder_extend_count ?? 0)),
+    });
   } catch (error) {
     next(error);
   }

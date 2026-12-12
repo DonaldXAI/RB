@@ -69,6 +69,7 @@ create table public.campaigns (
   project_handle text,
   promo_ticker text,
   project_url text,
+  founder_extend_count integer not null default 0 check (founder_extend_count >= 0),
   tg_funded_broadcast_at timestamptz,
   tg_low_budget_broadcast_at timestamptz,
   tg_completed_broadcast_at timestamptz,

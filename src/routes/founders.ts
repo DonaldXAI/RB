@@ -3,6 +3,7 @@ import { z } from "zod";
 import { asUsdc, config, HttpError, parseParams, supabase, throwDb } from "../config.js";
 import { BOUNTY_CATEGORIES, BOUNTY_CATEGORY_LABELS, type BountyCategory } from "../lib/bountyCategories.js";
 import { buildCampaignDepositInstructions, loadFounderLinkedWallet } from "../lib/campaignDeposit.js";
+import { CAMPAIGN_MAX_FOUNDER_END_EXTENSIONS } from "../lib/campaignDuration.js";
 import type { RhiveTier } from "../lib/rhiveTier.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { getRhivePerksContext } from "../services/rhiveProfile.js";
@@ -98,7 +99,7 @@ router.get("/performance", async (req, res, next) => {
     const campaignsQuery = supabase
     .from("campaigns")
     .select(
-      "id, project_name, status, total_budget_usdc, remaining_budget_usdc, base_rates, ends_at, created_at, boost_fee_usdc, bundle_boost_fee_usdc",
+      "id, project_name, status, total_budget_usdc, remaining_budget_usdc, base_rates, ends_at, created_at, boost_fee_usdc, bundle_boost_fee_usdc, founder_extend_count",
     )
     .eq("founder_id", user.id);
     if (campaignId) campaignsQuery.eq("id", campaignId);
@@ -165,6 +166,12 @@ router.get("/performance", async (req, res, next) => {
         submissionsVerified: verified.length,
         submissionsRejected: rejected.length,
         conversionRate: subs.length ? Math.round((verified.length / subs.length) * 1000) / 10 : 0,
+        founderExtendCount: Number(camp.founder_extend_count ?? 0),
+        founderExtensionsRemaining: Math.max(
+          0,
+          CAMPAIGN_MAX_FOUNDER_END_EXTENSIONS - Number(camp.founder_extend_count ?? 0),
+        ),
+        founderRefundsEnabled: false,
         depositInstructions,
       };
     });

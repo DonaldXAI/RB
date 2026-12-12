@@ -140,6 +140,22 @@ Then `POST /api/campaigns/verify-deposit` (only when `awaiting_deposit`).
 
 **Creator disclosure:** enforced server-side only when submitting a **public X post** (status URL or `requiresXPost`); in-app bounties skip `#ad` checks.
 
+### Founder review vs payment (important)
+
+**Founders do not approve each submission.** `POST /api/bounties/submit` runs **AI grading** on the server; if approved, escrow is debited immediately (`verified`) and the creator’s balance moves to **pending USDC** (vesting, default **12h**) — not a founder checkbox.
+
+**What founders see:** `GET /api/campaigns/:campaignId/submissions` returns **full** `deliverableText` + `deliverableUrl` for every submission (verified and rejected). This is **not** a blurred snapshot. Treat the dashboard as sensitive: rejected work is visible to the founder but **was not paid**.
+
+**Protecting creators:**
+
+- Paid work = **verified** rows only (budget already reserved).
+- Public X deliverables are already on X; private links are founder-visible — use external-link warnings (§4 submission security).
+- **No founder refund** of leftover pool USDC — `POST /api/campaigns/refund` returns **410**. Unused escrow stays for creators until the pool completes or admins intervene on abuse.
+
+**Pool ended with budget left:** Founder may **extend** only (`POST /api/campaigns/extend` or `POST /api/campaigns/expire-action` with `action: "extend"`). **`extraHours`:** 24, 48, or 72. **Max 2 extensions** per campaign (`founder_extend_count`). `GET /api/campaigns/launch-config` exposes `maxFounderEndExtensions` and `founderRefundsEnabled: false`.
+
+**Lovable:** Remove refund CTAs. When timer ended + `remainingBudgetUsdc > 0`, show **Extend pool** with extensions remaining (`extensionsRemaining` on extend response). Copy: *“Approvals are automatic by RaidHive AI; verified creators are paid. Extensions only — no refunds.”*
+
 ### Founder — all campaigns + aggregates
 
 `GET /api/founders/performance`  
