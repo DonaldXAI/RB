@@ -33,6 +33,7 @@ router.get("/", publicCacheSeconds(60), async (req, res, next) => {
         profileId: rep.profileId,
         displayName: rep.displayName,
         xUsername: rep.xUsername,
+        xUsernameRedacted: rep.xUsernameRedacted,
         totalEarnedUsdc: rep.totalEarnedUsdc,
         xBadgeType: rep.xBadgeType,
         raidHiveVerified: rep.raidHiveVerified,

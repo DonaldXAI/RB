@@ -16,6 +16,7 @@ function mapLeaderboardRows(rows: Record<string, unknown>[]) {
       profileId: rep.profileId,
       displayName: rep.displayName,
       xUsername: rep.xUsername,
+      xUsernameRedacted: rep.xUsernameRedacted,
       totalEarnedUsdc: rep.totalEarnedUsdc,
       xBadgeType: rep.xBadgeType,
       raidHiveVerified: rep.raidHiveVerified,
