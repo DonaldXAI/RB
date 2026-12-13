@@ -14,7 +14,8 @@ import {
   supabase,
   throwDb,
 } from "../config.js";
-import { fundedBountyCategories, type BountyCategory } from "../lib/bountyCategories.js";
+import type { BountyCategory } from "../lib/bountyCategories.js";
+import { legacyCampaignLaunchColumns } from "../lib/campaignLegacyLaunch.js";
 import { safeOnChainVerifyError } from "../lib/clientSafeErrors.js";
 import {
   buildCampaignDepositInstructions,
@@ -322,7 +323,7 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
     const needsAdminReview = body.totalBudgetUsdc >= config.campaignAdminReviewMinUsdc;
     const launchStatus = needsAdminReview ? "pending_admin_review" : "awaiting_deposit";
 
-    const allowedActions = fundedBountyCategories(body.baseRates);
+    const legacyColumns = legacyCampaignLaunchColumns({ baseRates: body.baseRates });
 
     const inserted = await supabase
       .from("campaigns")
@@ -341,12 +342,12 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
         ends_at: body.endsAt,
         min_followers: body.minFollowers,
         base_rates: body.baseRates,
-        allowed_actions: allowedActions,
         project_brief: body.projectBrief,
         deliverable_requirements: body.deliverableRequirements,
         requires_x_post: body.requiresXPost,
         disclosure_required: body.disclosureRequired,
         compliance_acknowledged_at: body.complianceAcknowledged ? new Date().toISOString() : null,
+        ...legacyColumns,
       })
       .select(PUBLIC_CAMPAIGN_COLUMNS)
       .single();
