@@ -8,6 +8,7 @@ import {
   throwDb,
 } from "../config.js";
 import type { RhiveTier } from "./rhiveTier.js";
+import { buildManualUsdcPayment, type ManualUsdcPayment } from "./solanaManualUsdcPayment.js";
 import { verifyUsdcCredit } from "../services/helius.js";
 
 export type CampaignDepositAmounts = {
@@ -42,6 +43,8 @@ export type CampaignDepositInstructions = {
       revenueTxHash: "omit" | "required";
     }>;
   };
+  /** Manual send / QR — use legs[].qrText in QR, not solanaPayUri (wallet compatibility). */
+  manualPayment: ManualUsdcPayment | null;
 };
 
 type CampaignDepositRow = {
@@ -85,7 +88,22 @@ export function buildCampaignDepositInstructions(
         },
       ],
     },
+    manualPayment: null as ManualUsdcPayment | null,
   };
+
+  function withManualPayment(
+    deposit: CampaignDepositAmounts | null,
+  ): Pick<CampaignDepositInstructions, "manualPayment"> {
+    if (!deposit) return { manualPayment: null };
+    return {
+      manualPayment: buildManualUsdcPayment({
+        escrowWallet: config.ESCROW_WALLET_ADDRESS,
+        revenueWallet: config.REVENUE_WALLET_ADDRESS,
+        escrowUsdc: deposit.escrowUsdc,
+        revenueUsdc: deposit.revenueUsdc,
+      }),
+    };
+  }
 
   if (status === "pending_admin_review") {
     return {
@@ -94,6 +112,7 @@ export function buildCampaignDepositInstructions(
       message:
         "RaidHive is reviewing this bounty pool. You can deposit after it is approved.",
       deposit: null,
+      ...withManualPayment(null),
     };
   }
 
@@ -106,29 +125,34 @@ export function buildCampaignDepositInstructions(
           ? "This pool is already funded."
           : "This pool is not awaiting a deposit.",
       deposit: null,
+      ...withManualPayment(null),
     };
   }
 
   const fees = recalculateCampaignDepositFees(campaign, founderTier);
   const revenueUsdc = asUsdc(fees.revenueUsdc);
   const founderWalletAddress = options?.founderWalletAddress?.trim() ?? "";
+  const depositAmounts: CampaignDepositAmounts = {
+    escrowUsdc: asUsdc(fees.escrowUsdc),
+    revenueUsdc,
+    platformFeeUsdc: asUsdc(fees.platformFeeUsdc),
+    boostFeeUsdc: asUsdc(fees.boostFeeUsdc),
+  };
+  const manual = withManualPayment(depositAmounts);
+
   if (!founderWalletAddress) {
     return {
       ...base,
       canDeposit: false,
       message:
         "Link your Solana payout wallet on Creator Dashboard before sending USDC or verifying a deposit.",
-      deposit: {
-        escrowUsdc: asUsdc(fees.escrowUsdc),
-        revenueUsdc,
-        platformFeeUsdc: asUsdc(fees.platformFeeUsdc),
-        boostFeeUsdc: asUsdc(fees.boostFeeUsdc),
-      },
+      deposit: depositAmounts,
       payment: {
         singleTransaction: true,
         splitTransactions: revenueUsdc > 0,
       },
       verify: base.verify,
+      ...manual,
     };
   }
 
@@ -136,12 +160,7 @@ export function buildCampaignDepositInstructions(
     ...base,
     canDeposit: true,
     message: null,
-    deposit: {
-      escrowUsdc: asUsdc(fees.escrowUsdc),
-      revenueUsdc,
-      platformFeeUsdc: asUsdc(fees.platformFeeUsdc),
-      boostFeeUsdc: asUsdc(fees.boostFeeUsdc),
-    },
+    deposit: depositAmounts,
     payment: {
       singleTransaction: true,
       splitTransactions: revenueUsdc > 0,
@@ -167,6 +186,7 @@ export function buildCampaignDepositInstructions(
           : []),
       ],
     },
+    ...manual,
   };
 }
 
