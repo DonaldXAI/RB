@@ -38,7 +38,7 @@ const GRADE_SYSTEM = [
   'Return JSON: {"approved": boolean, "score": number, "reason": string}. Score is 0-100.',
 ].join(" ");
 
-function isOpenAiUnavailable(error: unknown): boolean {
+export function isOpenAiUnavailable(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const err = error as { status?: number; code?: string; error?: { code?: string; type?: string } };
   if (err.status === 429) return true;
@@ -49,7 +49,7 @@ function isOpenAiUnavailable(error: unknown): boolean {
   return false;
 }
 
-function isTransientOpenAiError(error: unknown): boolean {
+export function isTransientOpenAiError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const err = error as { code?: string; errno?: string; type?: string; message?: string };
   const code = String(err.code ?? err.errno ?? "").toUpperCase();

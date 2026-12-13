@@ -1,5 +1,6 @@
 import { HttpError } from "../config.js";
 import { openai } from "../config.js";
+import { isOpenAiUnavailable, isTransientOpenAiError } from "./openai.js";
 import {
   assertRateMeetsCategoryFloor,
   BOUNTY_CATEGORIES,
@@ -86,14 +87,69 @@ const AI_POLICY_SYSTEM = [
   'Return JSON: {"approved": boolean, "reasons": string[]}.',
 ].join(" ");
 
+/** Skip lines that describe prohibited behavior in a rubric (not instructing founders to do it). */
+function isComplianceDocumentationLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  if (/^(examples?\s*[—-]\s*reject|off-brief|reject\b|prohibited\b|do not\b|no brigading)/i.test(trimmed)) {
+    return true;
+  }
+  if (/\b(not allowed|cannot|must not|automatic reject|fail = reject)\b/i.test(trimmed)) return true;
+  return false;
+}
+
 function scanText(field: string, text: string, errors: string[]): void {
   const trimmed = text.trim();
   if (!trimmed) return;
-  for (const rule of PROHIBITED_PATTERNS) {
-    if (rule.pattern.test(trimmed)) {
-      errors.push(`${field}: ${rule.message}`);
+  const lines = trimmed.split(/\r?\n/);
+  for (const line of lines) {
+    if (isComplianceDocumentationLine(line)) continue;
+    for (const rule of PROHIBITED_PATTERNS) {
+      if (rule.pattern.test(line)) {
+        errors.push(`${field}: ${rule.message}`);
+        break;
+      }
     }
   }
+}
+
+function complianceAiUnavailableMessage(error: unknown): string {
+  if (isOpenAiUnavailable(error)) {
+    return "Campaign compliance review is temporarily unavailable (OpenAI rate limit or billing). Verify OPENAI_API_KEY on Render and try again.";
+  }
+  return "Campaign compliance review is temporarily unavailable. Try again in a few minutes.";
+}
+
+async function runComplianceAiReview(aiInput: string): Promise<string> {
+  const request = () =>
+    openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      temperature: 0,
+      max_tokens: 250,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: AI_POLICY_SYSTEM },
+        { role: "user", content: aiInput },
+      ],
+    });
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const completion = await request();
+      return completion.choices[0]?.message?.content ?? "";
+    } catch (error) {
+      lastError = error;
+      const retry = attempt < 2 && isTransientOpenAiError(error);
+      console.error(
+        retry ? "[compliance] OpenAI transient error, retrying" : "[compliance] AI policy check failed",
+        error,
+      );
+      if (retry) continue;
+      throw error;
+    }
+  }
+  throw lastError ?? new Error("compliance AI failed");
 }
 
 export function assertBountyRates(bountyRates: Partial<Record<BountyCategory, number>>): void {
@@ -188,24 +244,12 @@ export async function validateBountyCampaign(draft: BountyCampaignDraft): Promis
     categories: Object.keys(draft.bountyRates).filter((k) => Number(draft.bountyRates[k as BountyCategory]) > 0),
   });
 
-  let completion;
+  let raw: string;
   try {
-    completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      temperature: 0,
-      max_tokens: 250,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: AI_POLICY_SYSTEM },
-        { role: "user", content: aiInput },
-      ],
-    });
+    raw = await runComplianceAiReview(aiInput);
   } catch (error) {
-    console.error("[compliance] AI policy check failed", error);
-    throw new HttpError(503, "Campaign compliance review is temporarily unavailable. Try again in a few minutes.");
+    throw new HttpError(503, complianceAiUnavailableMessage(error));
   }
-
-  const raw = completion.choices[0]?.message?.content ?? "";
   let parsed: { approved?: boolean; reasons?: string[] };
   try {
     parsed = JSON.parse(raw || "{}") as { approved?: boolean; reasons?: string[] };
