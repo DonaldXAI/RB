@@ -1,0 +1,10 @@
+Contact: mailto:raidhive@proton.me
+Expires: 2027-12-13T23:59:59.000Z
+Preferred-Languages: en
+Canonical: https://www.raidhive.xyz/.well-known/security.txt
+Policy: https://www.raidhive.xyz/privacy
+Acknowledgments: https://www.raidhive.xyz/.well-known/security.txt
+
+# RaidHive (www.raidhive.xyz) — report vulnerabilities responsibly.
+# API: https://rb-d5yp.onrender.com — include steps to reproduce and impact.
+# Do not test against production user accounts without permission.
