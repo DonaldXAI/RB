@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { asUsdc, config, HttpError, supabase, throwDb } from "../config.js";
+import { requireBetaRewardsWallet } from "../lib/earlyAdopters/config.js";
 import { verifyUsdcTransfer } from "./helius.js";
 
 export const EA_MIN_REWARD_USDC = 1.5;
@@ -44,7 +45,7 @@ export async function createBetaBalanceDepositIntent(founderId: string, amountUs
   return {
     publicRef: inserted.data.public_ref as string,
     amountUsdc: asUsdc(inserted.data.amount_usdc),
-    treasuryWallet: config.REVENUE_WALLET_ADDRESS,
+    betaRewardsWallet: requireBetaRewardsWallet(),
     usdcMint: config.USDC_MINT_ADDRESS,
     expiresAt: inserted.data.expires_at as string,
   };
@@ -73,7 +74,7 @@ export async function confirmBetaBalanceDeposit(input: {
 
   const amountUsdc = asUsdc(intent.data.amount_usdc);
   const transfer = await verifyUsdcTransfer(input.txSignature, [
-    { destinationWallet: config.REVENUE_WALLET_ADDRESS, minAmountUsdc: amountUsdc },
+    { destinationWallet: requireBetaRewardsWallet(), minAmountUsdc: amountUsdc },
   ]);
   if (!transfer.verified) throw new HttpError(400, "Deposit could not be verified");
 

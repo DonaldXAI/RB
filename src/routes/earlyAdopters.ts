@@ -66,6 +66,7 @@ router.get("/config", (_req, res) => {
     subUsdc: { standard: ea.subStandardUsdc, discounted: ea.subDiscountedUsdc },
     rhiveDiscount: config.rhiveTiersEnabled,
     reputationOnly: !ea.rewardsEnabled,
+    betaRewardsWalletConfigured: ea.betaRewardsWalletConfigured,
   });
 });
 
@@ -119,7 +120,14 @@ router.get("/founder/beta-balance", requireUser, async (req, res, next) => {
   try {
     const user = currentUser(req);
     const bal = await getBetaBalance(user.id);
-    res.json({ ok: true, rewardsEnabled: earlyAdoptersConfig().rewardsEnabled, minRewardUsdc: EA_MIN_REWARD_USDC, ...bal });
+    const ea = earlyAdoptersConfig();
+    res.json({
+      ok: true,
+      rewardsEnabled: ea.rewardsEnabled,
+      betaRewardsWalletConfigured: ea.betaRewardsWalletConfigured,
+      minRewardUsdc: EA_MIN_REWARD_USDC,
+      ...bal,
+    });
   } catch (error) {
     next(error);
   }

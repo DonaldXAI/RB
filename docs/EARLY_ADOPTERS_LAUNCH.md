@@ -45,6 +45,7 @@ In **Render → your API service → Environment**:
 | `X_OAUTH_CLIENT_SECRET` | Same app |
 | `EARLY_ADOPTERS_OAUTH_CALLBACK` | `https://www.raidhive.xyz/early-adopters/oauth/callback` |
 | `EARLY_ADOPTERS_REWARDS_ENABLED` | **`false`** for v1 (reputation-only) |
+| `EA_BETA_REWARDS_WALLET_ADDRESS` | **Separate Solana wallet** for founder beta-reward top-ups when v2 is on (not revenue / not escrow) |
 
 **X app settings**
 

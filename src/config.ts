@@ -44,6 +44,8 @@ const EnvSchema = z.object({
   X_OAUTH_CLIENT_SECRET: z.string().optional(),
   EARLY_ADOPTERS_OAUTH_CALLBACK: z.string().optional(),
   EA_WEBHOOK_SECRET: z.string().optional(),
+  /** SPL USDC destination for EA founder beta-reward top-ups (not subscription revenue). Required when EARLY_ADOPTERS_REWARDS_ENABLED=true. */
+  EA_BETA_REWARDS_WALLET_ADDRESS: z.string().min(32).optional(),
 });
 
 function parseCorsExtraOrigins(raw: string): string[] {
@@ -121,10 +123,19 @@ function loadConfig() {
     X_OAUTH_CLIENT_SECRET: data.X_OAUTH_CLIENT_SECRET?.trim() || undefined,
     EARLY_ADOPTERS_OAUTH_CALLBACK: data.EARLY_ADOPTERS_OAUTH_CALLBACK?.trim() || undefined,
     EA_WEBHOOK_SECRET: data.EA_WEBHOOK_SECRET?.trim() || undefined,
+    EA_BETA_REWARDS_WALLET_ADDRESS: data.EA_BETA_REWARDS_WALLET_ADDRESS?.trim()
+      ? publicAddress(data.EA_BETA_REWARDS_WALLET_ADDRESS, "EA_BETA_REWARDS_WALLET_ADDRESS")
+      : undefined,
   };
 }
 
 export const config = loadConfig();
+
+if (config.EARLY_ADOPTERS_REWARDS_ENABLED && !config.EA_BETA_REWARDS_WALLET_ADDRESS) {
+  console.warn(
+    "[config] EARLY_ADOPTERS_REWARDS_ENABLED but EA_BETA_REWARDS_WALLET_ADDRESS is unset; beta reward deposits will return 503",
+  );
+}
 
 export const GAS_FEE_USDC = 0.15;
 export const MIN_PAYOUT_USDC = 2;

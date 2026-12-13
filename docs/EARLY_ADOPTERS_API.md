@@ -9,8 +9,11 @@ Base: `GET/POST /api/early-adopters/*` on Render. **No Supabase client reads** f
 | `X_OAUTH_CLIENT_ID` / `SECRET` / `EARLY_ADOPTERS_OAUTH_CALLBACK` | Tester apply X OAuth |
 | `EA_WEBHOOK_SECRET` | `Authorization: Bearer …` on subscription webhook |
 | `EARLY_ADOPTERS_REWARDS_ENABLED=true` | USDC rewards + `ea_apply_beta_payout` (default off) |
+| `EA_BETA_REWARDS_WALLET_ADDRESS` | **Required for v2 deposits** — SPL USDC for founder beta-reward top-ups (not `REVENUE_WALLET_ADDRESS`) |
 
-Subscription USDC: **$250/mo** standard, **$200/mo** with RHIVE Silver+ at payment.
+Subscription USDC: **$250/mo** standard, **$200/mo** with RHIVE Silver+ at payment → **`REVENUE_WALLET_ADDRESS`**.
+
+Beta reward top-ups → **`EA_BETA_REWARDS_WALLET_ADDRESS`** (ledger tracks per-founder balance; pays testers on approve).
 
 Launch steps: **`docs/EARLY_ADOPTERS_LAUNCH.md`**.
 
