@@ -52,6 +52,14 @@ export function isBountyCategory(value: string): value is BountyCategory {
   return (BOUNTY_CATEGORIES as readonly string[]).includes(value);
 }
 
+/** Funded categories for launch (legacy `campaigns.allowed_actions` column). */
+export function fundedBountyCategories(
+  baseRates: Partial<Record<string, number>> | Record<string, number> | null | undefined,
+): BountyCategory[] {
+  const rates = baseRates ?? {};
+  return BOUNTY_CATEGORIES.filter((cat) => Number(rates[cat] ?? 0) > 0);
+}
+
 /** May attach a voluntary public X status URL as proof. */
 export const CATEGORIES_MAY_USE_X_POST: ReadonlySet<BountyCategory> = new Set([
   "meme_pack",
