@@ -7,7 +7,7 @@ if (typeof globalThis.WebSocket === "undefined") {
   globalThis.WebSocket = WebSocket as unknown as typeof globalThis.WebSocket;
 }
 import bs58 from "bs58";
-import OpenAI from "openai";
+import { createOpenAiClient } from "./lib/openAiClient.js";
 import { z } from "zod";
 import { BOUNTY_CATEGORIES, type BountyCategory } from "./lib/bountyCategories.js";
 import { rhiveFounderFeeDiscountRate, type RhiveTier } from "./lib/rhiveTier.js";
@@ -176,7 +176,7 @@ export const solanaConnection = new Connection(
   "confirmed",
 );
 
-export const openai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
+export const openai = createOpenAiClient(config.OPENAI_API_KEY);
 
 export class HttpError extends Error {
   constructor(

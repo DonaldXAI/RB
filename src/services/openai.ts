@@ -49,23 +49,85 @@ export function isOpenAiUnavailable(error: unknown): boolean {
   return false;
 }
 
+function collectErrorCodes(error: unknown): string[] {
+  const codes: string[] = [];
+  let cur: unknown = error;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth++) {
+    const err = cur as { code?: string; errno?: string; cause?: unknown; message?: string };
+    if (err.code) codes.push(String(err.code).toUpperCase());
+    if (err.errno) codes.push(String(err.errno).toUpperCase());
+    cur = err.cause;
+  }
+  return codes;
+}
+
 export function isTransientOpenAiError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
-  const err = error as { code?: string; errno?: string; type?: string; message?: string };
-  const code = String(err.code ?? err.errno ?? "").toUpperCase();
-  if (
-    code.includes("PREMATURE_CLOSE") ||
-    code === "ECONNRESET" ||
-    code === "ETIMEDOUT" ||
-    code === "ECONNREFUSED" ||
-    code === "ENOTFOUND" ||
-    code === "EAI_AGAIN"
-  ) {
-    return true;
+  const err = error as { type?: string; message?: string };
+  for (const code of collectErrorCodes(error)) {
+    if (
+      code.includes("PREMATURE_CLOSE") ||
+      code === "ECONNRESET" ||
+      code === "ETIMEDOUT" ||
+      code === "ECONNREFUSED" ||
+      code === "ENOTFOUND" ||
+      code === "EAI_AGAIN"
+    ) {
+      return true;
+    }
   }
   if (err.type === "system") return true;
   const msg = String(err.message ?? "").toLowerCase();
   return msg.includes("premature close") || msg.includes("fetch failed") || msg.includes("socket hang up");
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const OPENAI_RETRY_BACKOFF_MS = [0, 500, 1_500, 3_500, 6_000];
+
+/** Chat completion JSON body; retries transient / rate-limit failures with backoff. */
+export async function requestOpenAiChatJson(input: {
+  system: string;
+  user: string;
+  maxTokens?: number;
+  logPrefix?: string;
+  attempts?: number;
+}): Promise<string> {
+  const attempts = input.attempts ?? 5;
+  const logPrefix = input.logPrefix ?? "[openai]";
+  const maxTokens = input.maxTokens ?? 300;
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const delay = OPENAI_RETRY_BACKOFF_MS[Math.min(attempt, OPENAI_RETRY_BACKOFF_MS.length - 1)];
+    if (delay > 0) await sleep(delay);
+
+    try {
+      const completion = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        temperature: 0,
+        max_tokens: maxTokens,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: input.system },
+          { role: "user", content: input.user },
+        ],
+      });
+      return completion.choices[0]?.message?.content ?? "";
+    } catch (error) {
+      lastError = error;
+      const canRetry =
+        attempt < attempts - 1 && (isTransientOpenAiError(error) || isOpenAiUnavailable(error));
+      console.error(
+        canRetry ? `${logPrefix} transient error, retrying` : `${logPrefix} request failed`,
+        error,
+      );
+      if (!canRetry) throw error;
+    }
+  }
+  throw lastError ?? new Error("OpenAI request failed");
 }
 
 function shouldFallbackFromOpenAi(error: unknown): boolean {
@@ -92,39 +154,17 @@ function heuristicBotRisk(profile: XProfile): BotRisk {
 }
 
 async function completeJson(system: string, user: string): Promise<unknown> {
-  const request = () =>
-    openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      temperature: 0,
-      max_tokens: 300,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-    });
-
   let content = "";
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const completion = await request();
-      content = completion.choices[0]?.message?.content ?? "";
-      lastError = undefined;
-      break;
-    } catch (error) {
-      lastError = error;
-      const retry = attempt === 0 && isTransientOpenAiError(error);
-      console.error(retry ? "[openai] transient error, retrying" : "[openai] grade failed", error);
-      if (retry) continue;
-      if (shouldFallbackFromOpenAi(error)) {
-        throw new HttpError(503, "AI verification is temporarily unavailable");
-      }
-      throw new HttpError(502, "Quality check failed");
-    }
-  }
-  if (lastError) {
-    if (shouldFallbackFromOpenAi(lastError)) {
+  try {
+    content = await requestOpenAiChatJson({
+      system,
+      user,
+      maxTokens: 300,
+      logPrefix: "[openai]",
+      attempts: 4,
+    });
+  } catch (error) {
+    if (shouldFallbackFromOpenAi(error)) {
       throw new HttpError(503, "AI verification is temporarily unavailable");
     }
     throw new HttpError(502, "Quality check failed");

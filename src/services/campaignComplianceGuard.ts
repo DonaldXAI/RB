@@ -1,6 +1,5 @@
 import { HttpError } from "../config.js";
-import { openai } from "../config.js";
-import { isOpenAiUnavailable, isTransientOpenAiError } from "./openai.js";
+import { isOpenAiUnavailable, requestOpenAiChatJson } from "./openai.js";
 import {
   assertRateMeetsCategoryFloor,
   BOUNTY_CATEGORIES,
@@ -120,38 +119,6 @@ function complianceAiUnavailableMessage(error: unknown): string {
   return "Campaign compliance review is temporarily unavailable. Try again in a few minutes.";
 }
 
-async function runComplianceAiReview(aiInput: string): Promise<string> {
-  const request = () =>
-    openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      temperature: 0,
-      max_tokens: 250,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: AI_POLICY_SYSTEM },
-        { role: "user", content: aiInput },
-      ],
-    });
-
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const completion = await request();
-      return completion.choices[0]?.message?.content ?? "";
-    } catch (error) {
-      lastError = error;
-      const retry = attempt < 2 && isTransientOpenAiError(error);
-      console.error(
-        retry ? "[compliance] OpenAI transient error, retrying" : "[compliance] AI policy check failed",
-        error,
-      );
-      if (retry) continue;
-      throw error;
-    }
-  }
-  throw lastError ?? new Error("compliance AI failed");
-}
-
 export function assertBountyRates(bountyRates: Partial<Record<BountyCategory, number>>): void {
   let hasPositive = false;
   for (const cat of BOUNTY_CATEGORIES) {
@@ -238,15 +205,21 @@ export async function validateBountyCampaign(draft: BountyCampaignDraft): Promis
 
   const aiInput = JSON.stringify({
     projectName: draft.projectName.slice(0, 200),
-    projectBrief: draft.projectBrief.slice(0, 3000),
-    deliverableRequirements: draft.deliverableRequirements.slice(0, 3000),
+    projectBrief: draft.projectBrief.slice(0, 2_000),
+    deliverableRequirements: draft.deliverableRequirements.slice(0, 2_000),
     requiresXPost: draft.requiresXPost ?? false,
     categories: Object.keys(draft.bountyRates).filter((k) => Number(draft.bountyRates[k as BountyCategory]) > 0),
   });
 
   let raw: string;
   try {
-    raw = await runComplianceAiReview(aiInput);
+    raw = await requestOpenAiChatJson({
+      system: AI_POLICY_SYSTEM,
+      user: aiInput,
+      maxTokens: 250,
+      logPrefix: "[compliance]",
+      attempts: 6,
+    });
   } catch (error) {
     throw new HttpError(503, complianceAiUnavailableMessage(error));
   }
