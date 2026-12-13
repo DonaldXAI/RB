@@ -58,25 +58,20 @@ Leave `EARLY_ADOPTERS_REWARDS_ENABLED` unset or `false` until Lovable Step 7 QA 
 
 ## Part 3 — Deploy backend
 
-From your machine (backend repo):
+Standard **add → commit → push → Render auto-deploy**: **`docs/RENDER_DEPLOY.md`**.
 
 ```bash
 cd /Users/donaldomondi/RaidHive/RBack/raidhive-backend
 npm run build
-git add sql/early_adopters_module.sql \
-  sql/patch_early_adopters_used_transactions_purpose.sql \
-  sql/SQL_RUN_ORDER.md \
-  src/routes/earlyAdopters.ts \
-  src/services/earlyAdoptersBetaBalance.ts \
-  src/index.ts \
-  docs/EARLY_ADOPTERS_LAUNCH.md \
-  docs/EARLY_ADOPTERS_API.md \
-  .env.example
-git commit -m "Early Adopters: beta balance routes, report GET, SQL patch, launch doc"
+git add -A
+git commit -m "$(cat <<'EOF'
+Your message here.
+EOF
+)"
 git push origin main
 ```
 
-Render deploys automatically when `main` updates. Watch **Logs** until the service is live.
+Watch Render **Logs** until the service is live (~1–3 min).
 
 ### Post-deploy API smoke (no auth)
 
