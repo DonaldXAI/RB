@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { buildProfileBadges } from "../lib/badges.js";
+import { nextEligibilityXCheckAt, nextXTierRefreshAt } from "../lib/eligibilityPolicy.js";
 import { CREATOR_RULES_VERSION, readCreatorRules } from "../lib/creatorRules.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 
@@ -88,7 +89,12 @@ router.get("/verification", async (req, res, next) => {
       status: pending.length === 0 ? "complete" : "pending",
       flags,
       pending,
-      lastEligibilityCheckAt: (notes.eligibilityLastCheckAt as string | undefined) ?? null,
+      lastEligibilityCheckAt:
+        (notes.eligibilityXLastCheckAt as string | undefined) ??
+        (notes.eligibilityLastCheckAt as string | undefined) ??
+        null,
+      nextXCheckAt: nextEligibilityXCheckAt(notes),
+      nextXTierRefreshAt: nextXTierRefreshAt(notes),
       xBadgeType: profileBadges.xBadgeType,
       raidHiveVerified: profileBadges.raidHiveVerified,
       badges: profileBadges.badges,

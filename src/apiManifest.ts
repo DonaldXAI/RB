@@ -21,6 +21,7 @@ export const ROUTE_MANIFEST = [
   "GET /api/rhive/campaign-access/:campaignId",
   "GET /api/eligibility/status",
   "POST /api/eligibility/verify",
+  "POST /api/eligibility/complete-wallet",
   "POST /api/verify",
   "POST /verify",
   "GET /api/bounties/categories",

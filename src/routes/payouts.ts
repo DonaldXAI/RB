@@ -3,6 +3,7 @@ import { z } from "zod";
 import { asUsdc, assertWalletAddress, HttpError, MIN_PAYOUT_USDC, parseBody, supabase, throwDb } from "../config.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { payoutsRequestLimiter } from "../middleware/rateLimits.js";
+import { refreshXPayTierIfStale } from "../services/xTierRefresh.js";
 
 const router = Router();
 router.use(requireUser);
@@ -82,6 +83,19 @@ router.post("/request", payoutsRequestLimiter, async (req, res, next) => {
       throw new HttpError(400, `Minimum payout is ${MIN_PAYOUT_USDC.toFixed(2)} USDC`);
     }
     const destinationWallet = assertWalletAddress(body.destinationWallet);
+
+    const profile = await supabase
+      .from("profiles")
+      .select("x_username, ai_verification_notes")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (profile.error) throwDb(profile.error, "load profile for tier refresh");
+    if (profile.data) {
+      await refreshXPayTierIfStale(user.id, {
+        x_username: profile.data.x_username as string | null,
+        ai_verification_notes: profile.data.ai_verification_notes,
+      });
+    }
 
     const queued = await supabase.rpc("atomic_request_payout", {
       p_user_id: user.id,

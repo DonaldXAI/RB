@@ -421,7 +421,13 @@ Failure (**400**): `{ "error": "…", "recovery": { "stillAwaitingDeposit": true
 
 `passed` === `isCryptoVerified === true` **and** `verificationStatus === "verified"`.
 
-`POST /api/eligibility/verify` — body `{}`, max once per 24h (except `canRecheckImmediately: true` when only the wallet row failed). Response always has **`ok: true`** on HTTP 200; use **`passed`** for badge outcome, not `ok`. Activity row uses AI on **recent tweet samples** for crypto/web3 topics. Same fields + updates profile. Requires `x_username` set first.
+`POST /api/eligibility/verify` — body `{}`, **X eligibility at most every 10 days** (`nextXCheckAt` on status/429). Does **not** use X again for wallet-only finish. Timeline sample is **skipped** when age, reach, or lifetime posts already fail (1 X user lookup only). Response **`passed`** = full verified including wallet.
+
+`POST /api/eligibility/complete-wallet` — body `{}`, **no X API**. After X checklist passed but wallet was missing: user saves wallet on profile, then calls this to get `raidHiveVerified` without waiting 10 days.
+
+`nextXTierRefreshAt` — X pay tier (`badgeMultiplier`) refreshes on bounty **submit** or payout **request** when stale (**25 days**), one user lookup only.
+
+Requires `x_username` set before verify.
 
 ### Reputation (UI badges — includes social flags)
 

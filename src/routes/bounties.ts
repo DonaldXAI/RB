@@ -33,6 +33,7 @@ import { publicCacheSeconds } from "../middleware/publicCache.js";
 import { afterVerifiedRaid } from "../services/campaignBroadcasts.js";
 import { getRhivePerksContext } from "../services/rhiveProfile.js";
 import { gradeBountySubmission } from "../services/submissionGrader.js";
+import { refreshXPayTierIfStale } from "../services/xTierRefresh.js";
 import { isXStatusUrl, voluntaryXPostProof } from "../services/xOfficial.js";
 
 const router = Router();
@@ -95,10 +96,28 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
       .eq("id", user.id)
       .maybeSingle();
     if (profileResult.error) throwDb(profileResult.error, "load creator profile");
-    const xUsername = profileResult.data?.x_username as string | null;
+    const profileRow = profileResult.data;
+    if (!profileRow) throw new HttpError(404, "Profile not found");
+
+    await refreshXPayTierIfStale(user.id, {
+      x_username: profileRow.x_username as string | null,
+      ai_verification_notes: profileRow.ai_verification_notes,
+    });
+
+    const profileReload = await supabase
+      .from("profiles")
+      .select(
+        "x_username, badge_multiplier, x_followers, verification_status, is_crypto_verified, ai_verification_notes",
+      )
+      .eq("id", user.id)
+      .maybeSingle();
+    if (profileReload.error) throwDb(profileReload.error, "reload creator profile");
+    if (!profileReload.data) throw new HttpError(404, "Profile not found");
+
+    const xUsername = profileReload.data.x_username as string | null;
     if (!xUsername) throw new HttpError(400, "Set your X username before submitting work");
 
-    const multiplier = asUsdc(profileResult.data?.badge_multiplier ?? 1);
+    const multiplier = asUsdc(profileReload.data.badge_multiplier ?? 1);
     if (multiplier < 0.5 || multiplier > 2) throw new HttpError(409, "Badge multiplier is out of range");
 
     const existing = await supabase
@@ -132,7 +151,7 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
     if (campaign.status !== "active") throw new HttpError(409, "Bounty is not active");
     if (Date.parse(campaign.ends_at) <= Date.now()) throw new HttpError(409, "Bounty has ended");
 
-    assertRaiderCanSubmitWork(profileResult.data ?? {}, campaign);
+    assertRaiderCanSubmitWork(profileReload.data, campaign);
 
     const rhiveCtx = await getRhivePerksContext(user.id);
     if (rhiveCtx.perksActive && rhiveCtx.activeTier) {

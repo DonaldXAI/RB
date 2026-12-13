@@ -1,30 +1,32 @@
 import { Router } from "express";
 import { z } from "zod";
-import { asUsdc, assertWalletAddress, HttpError, parseBody, supabase, throwDb } from "../config.js";
+import { asUsdc, HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { MIN_LIFETIME_PUBLIC_POSTS } from "../lib/activityPolicy.js";
 import { buildProfileBadges } from "../lib/badges.js";
+import {
+  canRunEligibilityXNow,
+  eligibilityXLastCheckMs,
+  ELIGIBILITY_X_COOLDOWN_DAYS,
+  nextEligibilityXCheckAt,
+  nextXTierRefreshAt,
+  type EligibilityChecklistItem,
+} from "../lib/eligibilityPolicy.js";
 import { persistXBadge } from "../lib/xBadge.js";
 import { assessCryptoActivity } from "../services/openai.js";
+import { completeEligibilityAfterWallet, walletValid } from "../services/eligibilityWalletComplete.js";
 import { getRecentUserTweets, getUserProfile } from "../services/twitter.js";
 
 const router = Router();
 router.use(requireUser);
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export type { EligibilityChecklistItem };
+
 const MIN_ACCOUNT_AGE_DAYS = 90;
 const MIN_FOLLOWERS_DEFAULT = 150;
 const MIN_FOLLOWERS_BADGE = 100;
 const MIN_PUBLIC_POSTS = MIN_LIFETIME_PUBLIC_POSTS;
 const BADGE_FOLLOWER_TYPES = new Set(["gold", "blue", "grey"]);
-
-export type EligibilityChecklistItem = {
-  id: "account_age" | "reach" | "activity" | "wallet";
-  passed: boolean;
-  message: string;
-  current?: number;
-  required?: number;
-};
 
 type ProfileRow = {
   id: string;
@@ -36,28 +38,24 @@ type ProfileRow = {
   ai_verification_notes?: Record<string, unknown> | null;
   account_age_days?: number | null;
   posts_count?: number | null;
+  badge_multiplier?: number | null;
 };
-
-function lastEligibilityCheckAt(notes: Record<string, unknown> | null | undefined): number | null {
-  const raw = notes?.eligibilityLastCheckAt;
-  if (typeof raw !== "string") return null;
-  const parsed = Date.parse(raw);
-  return Number.isFinite(parsed) ? parsed : null;
-}
 
 function minFollowers(badgeType: string | null | undefined): number {
   const badge = (badgeType ?? "none").toLowerCase();
   return BADGE_FOLLOWER_TYPES.has(badge) ? MIN_FOLLOWERS_BADGE : MIN_FOLLOWERS_DEFAULT;
 }
 
-function walletValid(address: string | null | undefined): boolean {
-  if (!address?.trim()) return false;
-  try {
-    assertWalletAddress(address);
-    return true;
-  } catch {
-    return false;
-  }
+function eligibilityStatusPayload(notes: Record<string, unknown>) {
+  const lastMs = eligibilityXLastCheckMs(notes);
+  return {
+    lastCheckAt: lastMs !== null ? new Date(lastMs).toISOString() : null,
+    nextXCheckAt: nextEligibilityXCheckAt(notes),
+    nextXTierRefreshAt: nextXTierRefreshAt(notes),
+    canRunXEligibilityCheck: canRunEligibilityXNow(notes),
+    xEligibilityCooldownDays: ELIGIBILITY_X_COOLDOWN_DAYS,
+    awaitingWalletOnly: notes.eligibilityStatus === "pending_wallet" || typeof notes.xEligibilityPassedAt === "string",
+  };
 }
 
 router.get("/status", async (req, res, next) => {
@@ -75,6 +73,7 @@ router.get("/status", async (req, res, next) => {
 
     const notes = (row.data.ai_verification_notes ?? {}) as Record<string, unknown>;
     const checklist = notes.eligibilityChecklist as EligibilityChecklistItem[] | undefined;
+    const timing = eligibilityStatusPayload(notes);
 
     const profileBadges = buildProfileBadges(
       row.data.x_badge_type,
@@ -89,12 +88,47 @@ router.get("/status", async (req, res, next) => {
       accountAgeDays: row.data.account_age_days,
       followers: row.data.x_followers,
       postsCount: row.data.posts_count,
-      lastCheckAt: notes.eligibilityLastCheckAt ?? null,
+      lastCheckAt: timing.lastCheckAt,
+      nextXCheckAt: timing.nextXCheckAt,
+      nextXTierRefreshAt: timing.nextXTierRefreshAt,
+      canRunXEligibilityCheck: timing.canRunXEligibilityCheck,
+      xEligibilityCooldownDays: timing.xEligibilityCooldownDays,
+      awaitingWalletOnly: timing.awaitingWalletOnly,
       checklist: checklist ?? [],
       xBadgeType: profileBadges.xBadgeType,
       raidHiveVerified: profileBadges.raidHiveVerified,
       badges: profileBadges.badges,
       badgeMultiplier: asUsdc(row.data.badge_multiplier ?? 1),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/complete-wallet", async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    parseBody(z.object({}).strict(), req.body ?? {});
+    const result = await completeEligibilityAfterWallet(user.id);
+    const profileBadges = buildProfileBadges(
+      result.profile.x_badge_type as string | null,
+      result.profile.is_crypto_verified as boolean | null,
+      result.profile.verification_status as string | null,
+    );
+    res.json({
+      ok: true,
+      passed: true,
+      alreadyVerified: result.alreadyVerified,
+      message: result.alreadyVerified
+        ? "You are already RaidHive verified"
+        : "Wallet linked — you are RaidHive verified",
+      verificationStatus: result.profile.verification_status,
+      isCryptoVerified: result.profile.is_crypto_verified,
+      checklist: result.checklist,
+      raidHiveVerified: profileBadges.raidHiveVerified,
+      badges: profileBadges.badges,
+      xBadgeType: profileBadges.xBadgeType,
+      badgeMultiplier: result.badgeMultiplier,
     });
   } catch (error) {
     next(error);
@@ -109,7 +143,7 @@ router.post("/verify", async (req, res, next) => {
     const loaded = await supabase
       .from("profiles")
       .select(
-        "id, x_username, wallet_address, x_badge_type, verification_status, is_crypto_verified, ai_verification_notes, account_age_days, posts_count",
+        "id, x_username, wallet_address, x_badge_type, verification_status, is_crypto_verified, ai_verification_notes, account_age_days, posts_count, badge_multiplier",
       )
       .eq("id", user.id)
       .maybeSingle();
@@ -118,13 +152,41 @@ router.post("/verify", async (req, res, next) => {
 
     const profile = loaded.data as ProfileRow;
     const notes = (profile.ai_verification_notes ?? {}) as Record<string, unknown>;
-    const lastAt = lastEligibilityCheckAt(notes);
-    if (lastAt !== null && Date.now() - lastAt < DAY_MS) {
-      throw new HttpError(429, "You can re-check once every 24 hours");
+
+    if (profile.is_crypto_verified === true && profile.verification_status === "verified") {
+      const timing = eligibilityStatusPayload(notes);
+      const profileBadges = buildProfileBadges(profile.x_badge_type, true, "verified");
+      res.json({
+        ok: true,
+        passed: true,
+        message: "You are already RaidHive verified",
+        verificationStatus: "verified",
+        isCryptoVerified: true,
+        checklist: (notes.eligibilityChecklist as EligibilityChecklistItem[] | undefined) ?? [],
+        lastCheckAt: timing.lastCheckAt,
+        nextXCheckAt: timing.nextXCheckAt,
+        canRecheckImmediately: false,
+        raidHiveVerified: profileBadges.raidHiveVerified,
+        badges: profileBadges.badges,
+        xBadgeType: profileBadges.xBadgeType,
+        badgeMultiplier: asUsdc(profile.badge_multiplier ?? 1),
+      });
+      return;
     }
 
     const xUsername = profile.x_username?.trim();
     if (!xUsername) throw new HttpError(400, "Set your X username before an eligibility check");
+
+    if (!canRunEligibilityXNow(notes)) {
+      const nextAt = nextEligibilityXCheckAt(notes);
+      throw new HttpError(
+        429,
+        nextAt
+          ? `You can run the next X eligibility check after ${nextAt}`
+          : `You can re-check X eligibility every ${ELIGIBILITY_X_COOLDOWN_DAYS} days`,
+        { nextXCheckAt: nextAt },
+      );
+    }
 
     const startedAt = new Date().toISOString();
     const pending = await supabase
@@ -142,18 +204,40 @@ router.post("/verify", async (req, res, next) => {
 
     const xProfile = await getUserProfile(xUsername, { requireMinAge: false });
     const badge = await persistXBadge(user.id, xProfile.badgeType);
-    let recentTweets: string[] = [];
-    try {
-      recentTweets = await getRecentUserTweets(xProfile);
-    } catch (error) {
-      console.warn("[eligibility] recent tweets sample failed; continuing with profile only", error);
-    }
-    const activityReview = await assessCryptoActivity(xProfile, recentTweets);
+    const tierRefreshedAt = new Date().toISOString();
     const followerTarget = minFollowers(badge.xBadgeType);
+
+    const ageOk = xProfile.ageDays >= MIN_ACCOUNT_AGE_DAYS;
+    const reachOk = xProfile.followers >= followerTarget;
+    const postsOk = xProfile.tweetCount >= MIN_PUBLIC_POSTS;
+    const shouldSampleTimeline = ageOk && reachOk && postsOk;
+
+    let recentTweets: string[] = [];
+    if (shouldSampleTimeline) {
+      try {
+        recentTweets = await getRecentUserTweets(xProfile);
+      } catch (error) {
+        console.warn("[eligibility] recent tweets sample failed; continuing with profile only", error);
+      }
+    }
+
+    const activityReview = shouldSampleTimeline
+      ? await assessCryptoActivity(xProfile, recentTweets)
+      : {
+          isCryptoTwitter: false,
+          isBotLikely: false,
+          reason: ageOk
+            ? reachOk
+              ? `Post ${Math.max(0, MIN_PUBLIC_POSTS - xProfile.tweetCount)} more public posts on X, then re-check.`
+              : `Grow to ${followerTarget} followers, then re-check.`
+            : `Your X account needs ${Math.max(0, MIN_ACCOUNT_AGE_DAYS - xProfile.ageDays)} more days.`,
+          tweetsReviewed: 0,
+          cryptoRelatedCount: 0,
+          reviewMethod: "heuristic" as const,
+        };
 
     const checklist: EligibilityChecklistItem[] = [];
 
-    const ageOk = xProfile.ageDays >= MIN_ACCOUNT_AGE_DAYS;
     const ageRemaining = Math.max(0, MIN_ACCOUNT_AGE_DAYS - xProfile.ageDays);
     checklist.push({
       id: "account_age",
@@ -165,7 +249,6 @@ router.post("/verify", async (req, res, next) => {
         : `Your X account needs ${ageRemaining} more days. Re-check once it's ${MIN_ACCOUNT_AGE_DAYS} days old.`,
     });
 
-    const reachOk = xProfile.followers >= followerTarget;
     const followersToGo = Math.max(0, followerTarget - xProfile.followers);
     checklist.push({
       id: "reach",
@@ -177,7 +260,6 @@ router.post("/verify", async (req, res, next) => {
         : `Grow to ${followerTarget} followers (${followersToGo} to go), then re-check.`,
     });
 
-    const postsOk = xProfile.tweetCount >= MIN_PUBLIC_POSTS;
     const postsToGo = Math.max(0, MIN_PUBLIC_POSTS - xProfile.tweetCount);
     const cryptoOk = activityReview.isCryptoTwitter && !activityReview.isBotLikely;
     let activityMessage = postsOk
@@ -206,17 +288,21 @@ router.post("/verify", async (req, res, next) => {
       passed: walletOk,
       message: walletOk
         ? "A valid Solana payout wallet is on your profile."
-        : "Save a valid Solana wallet address in your dashboard.",
+        : "Save a valid Solana wallet in your dashboard, then call POST /api/eligibility/complete-wallet (no new X check).",
     });
 
-    const passed = checklist.every((item) => item.passed);
-    const failedIds = checklist.filter((item) => !item.passed).map((item) => item.id);
-    const walletOnlyFail = failedIds.length === 1 && failedIds[0] === "wallet";
+    const xTrackOk = ageOk && reachOk && activityOk;
+    const passed = xTrackOk && walletOk;
+    const walletOnlyFail = xTrackOk && !walletOk;
     const finishedAt = new Date().toISOString();
+
     const resultNotes: Record<string, unknown> = {
       ...notes,
       eligibilityStatus: passed ? "passed" : walletOnlyFail ? "pending_wallet" : "failed",
       eligibilityChecklist: checklist,
+      eligibilityXLastCheckAt: finishedAt,
+      eligibilityLastCheckAt: finishedAt,
+      xTierRefreshedAt: tierRefreshedAt,
       eligibility: {
         checkedAt: finishedAt,
         passed,
@@ -233,15 +319,16 @@ router.post("/verify", async (req, res, next) => {
         cryptoRelatedInSample: activityReview.cryptoRelatedCount,
         followerTarget,
         walletOnlyFail,
+        timelineSkipped: !shouldSampleTimeline,
       },
     };
     if (walletOnlyFail) {
-      delete resultNotes.eligibilityLastCheckAt;
+      resultNotes.xEligibilityPassedAt = finishedAt;
     } else {
-      resultNotes.eligibilityLastCheckAt = finishedAt;
+      delete resultNotes.xEligibilityPassedAt;
     }
-    const lastCheckAt =
-      typeof resultNotes.eligibilityLastCheckAt === "string" ? resultNotes.eligibilityLastCheckAt : null;
+
+    const nextXCheckAt = nextEligibilityXCheckAt(resultNotes);
 
     const saved = await supabase
       .from("profiles")
@@ -272,7 +359,7 @@ router.post("/verify", async (req, res, next) => {
       message: passed
         ? "Eligibility check passed"
         : walletOnlyFail
-          ? "Almost there — save your payout wallet, then run Re-Check."
+          ? "X checks passed — save your payout wallet, then POST /api/eligibility/complete-wallet."
           : "Some requirements are not met yet. See the checklist.",
       verificationStatus: saved.data.verification_status,
       isCryptoVerified: saved.data.is_crypto_verified,
@@ -280,8 +367,10 @@ router.post("/verify", async (req, res, next) => {
       followers: xProfile.followers,
       postsCount: xProfile.tweetCount,
       checklist,
-      lastCheckAt,
-      canRecheckImmediately: walletOnlyFail,
+      lastCheckAt: finishedAt,
+      nextXCheckAt,
+      canRecheckImmediately: false,
+      awaitingWalletOnly: walletOnlyFail,
       xBadgeType: profileBadges.xBadgeType,
       raidHiveVerified: profileBadges.raidHiveVerified,
       badges: profileBadges.badges,
