@@ -6,6 +6,7 @@ import {
   hashWebhookEventKey,
   verifyEaWebhookSecret,
 } from "../services/earlyAdoptersSubscription.js";
+import { eaWebhookLimiter } from "../middleware/rateLimits.js";
 
 const router = Router();
 
@@ -18,7 +19,7 @@ const bodySchema = z
   .strict();
 
 /** Dedicated Early Adopters webhook — does not touch campaign deposit handlers. */
-router.post("/", async (req, res, next) => {
+router.post("/", eaWebhookLimiter, async (req, res, next) => {
   try {
     if (!verifyEaWebhookSecret(req.header("authorization")?.replace(/^Bearer\s+/i, ""))) {
       throw new HttpError(401, "Unauthorized");

@@ -82,3 +82,38 @@ export const adminLimiter = limiter({
   limit: 60,
   keyGenerator: adminKey,
 });
+
+/** Early Adopters — X OAuth start (per signed-in user). */
+export const eaOAuthStartLimiter = limiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 12,
+  keyGenerator: clientKey,
+});
+
+/** Early Adopters — OAuth callback exchange (per IP; state binds user). */
+export const eaOAuthCallbackLimiter = limiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 40,
+  keyGenerator: (req) => `ea-oauth-cb:${req.ip ?? "unknown"}`,
+});
+
+/** Early Adopters — tester apply submissions. */
+export const eaApplyLimiter = limiter({
+  windowMs: 60 * 60 * 1000,
+  limit: 6,
+  keyGenerator: clientKey,
+});
+
+/** Early Adopters — invite thread messages. */
+export const eaMessageLimiter = limiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 40,
+  keyGenerator: clientKey,
+});
+
+/** Early Adopters — subscription payment webhook. */
+export const eaWebhookLimiter = limiter({
+  windowMs: 60 * 1000,
+  limit: 30,
+  keyGenerator: (req) => `ea-wh:${req.ip ?? "unknown"}`,
+});

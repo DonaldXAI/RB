@@ -10,6 +10,13 @@ import {
   throwDb,
 } from "../config.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
+import {
+  eaApplyLimiter,
+  eaMessageLimiter,
+  eaOAuthCallbackLimiter,
+  eaOAuthStartLimiter,
+} from "../middleware/rateLimits.js";
+import { assertSafeReportUrls } from "../lib/earlyAdopters/safeReportUrl.js";
 import { EA_CHECKLIST_PRESETS, EA_DEVICES, EA_INVITES_PER_CYCLE, EA_MAX_ACTIVE_ACCEPTS_TESTER, EA_MAX_PENDING_INVITES_FOUNDER, EA_MESSAGE_MAX_CHARS, EA_NICHES, EA_REPORT_MIN_CHARS, EA_SAMPLE_FEEDBACK_MIN } from "../lib/earlyAdopters/constants.js";
 import { assertNoOffPlatformContact } from "../lib/earlyAdopters/contactBlock.js";
 import { earlyAdoptersConfig } from "../lib/earlyAdopters/config.js";
@@ -178,7 +185,7 @@ router.post("/subscription/confirm", requireUser, async (req, res, next) => {
   }
 });
 
-router.get("/oauth/x/start", requireUser, async (req, res, next) => {
+router.get("/oauth/x/start", requireUser, eaOAuthStartLimiter, async (req, res, next) => {
   try {
     const user = currentUser(req);
     await assertNotBanned(user.id);
@@ -189,7 +196,7 @@ router.get("/oauth/x/start", requireUser, async (req, res, next) => {
   }
 });
 
-router.get("/oauth/x/callback", async (req, res, next) => {
+router.get("/oauth/x/callback", eaOAuthCallbackLimiter, async (req, res, next) => {
   try {
     const query = parseBody(
       z.object({ code: z.string().min(1), state: z.string().min(1) }),
@@ -202,7 +209,7 @@ router.get("/oauth/x/callback", async (req, res, next) => {
   }
 });
 
-router.post("/apply", requireUser, async (req, res, next) => {
+router.post("/apply", requireUser, eaApplyLimiter, async (req, res, next) => {
   try {
     const user = currentUser(req);
     await assertNotBanned(user.id);
@@ -525,7 +532,7 @@ router.get("/invites/:inviteId/messages", requireUser, async (req, res, next) =>
   }
 });
 
-router.post("/invites/:inviteId/messages", requireUser, async (req, res, next) => {
+router.post("/invites/:inviteId/messages", requireUser, eaMessageLimiter, async (req, res, next) => {
   try {
     const user = currentUser(req);
     const inviteId = parseParams(InviteId, req.params.inviteId);
@@ -593,6 +600,7 @@ router.post("/invites/:inviteId/reports", requireUser, async (req, res, next) =>
       req.body,
     );
     assertNoOffPlatformContact(body.body, "Report");
+    assertSafeReportUrls(body.screenshotUrls ?? []);
 
     const inserted = await supabase
       .from("ea_reports")

@@ -136,6 +136,11 @@ if (config.EARLY_ADOPTERS_REWARDS_ENABLED && !config.EA_BETA_REWARDS_WALLET_ADDR
     "[config] EARLY_ADOPTERS_REWARDS_ENABLED but EA_BETA_REWARDS_WALLET_ADDRESS is unset; beta reward deposits will return 503",
   );
 }
+if (!config.EA_WEBHOOK_SECRET?.trim()) {
+  console.warn(
+    "[config] EA_WEBHOOK_SECRET is unset; POST /api/webhooks/early-adopters will reject all callers until set",
+  );
+}
 
 export const GAS_FEE_USDC = 0.15;
 export const MIN_PAYOUT_USDC = 2;
