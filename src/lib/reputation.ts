@@ -1,7 +1,13 @@
 import { asUsdc } from "../config.js";
 import { buildProfileBadges } from "./badges.js";
+import { maskPublicDisplayName, maskPublicUsername } from "./maskPublicUsername.js";
 
-export function mapReputation(row: Record<string, unknown>) {
+export type MapReputationOptions = {
+  /** Full handles for the profile owner only (`GET /api/reputation/me`). */
+  forOwner?: boolean;
+};
+
+export function mapReputation(row: Record<string, unknown>, options: MapReputationOptions = {}) {
   const strikes = Number(row.strikes ?? 0);
   const tier = (row.raider_tier as string | null) ?? "bronze";
   const profileBadges = buildProfileBadges(
@@ -9,10 +15,14 @@ export function mapReputation(row: Record<string, unknown>) {
     row.is_crypto_verified as boolean | null,
     row.verification_status as string | null,
   );
+  const rawUsername = (row.x_username as string | null) ?? null;
+  const rawDisplayName = (row.display_name as string | null) ?? null;
+  const redact = !options.forOwner;
   return {
     profileId: row.id,
-    xUsername: row.x_username ?? null,
-    displayName: row.display_name ?? null,
+    xUsername: redact ? maskPublicUsername(rawUsername) : rawUsername,
+    displayName: redact ? maskPublicDisplayName(rawDisplayName, rawUsername) : rawDisplayName,
+    xUsernameRedacted: redact && rawUsername ? true : undefined,
     raiderTier: tier,
     strikes,
     /** @deprecated use xBadgeType — X pay tier only */

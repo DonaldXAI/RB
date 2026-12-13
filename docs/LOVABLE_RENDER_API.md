@@ -474,6 +474,8 @@ Do not conflate X OAuth or `verify-x` follow with `raidHiveVerified`. Eligibilit
 
 Reputation and eligibility responses include `xBadgeType`, `raidHiveVerified`, and `badges` (legacy `badgeType` on reputation = `xBadgeType`).
 
+**Anti-scrape handles (public vs you):** `GET /api/reputation/me` returns your **full** `xUsername` / `displayName`. Leaderboard, home bootstrap leaderboard, `GET /api/reputation/:profileId`, and `GET /api/projects/:handle/reputation` return **masked** handles (first 2–3 characters + asterisks, e.g. `joh*****`) and `xUsernameRedacted: true` when a handle exists. Do **not** reconstruct or link to X from masked values. Your own settings/social flows still return the full handle.
+
 ---
 
 ## 4. Bounty submit / resubmit (canonical)

@@ -14,7 +14,10 @@ router.get("/me", requireUser, async (req: Request, res: Response, next: NextFun
     const row = await supabase.from("profiles").select(reputationColumns).eq("id", user.id).maybeSingle();
     if (row.error) throwDb(row.error, "load reputation");
     if (!row.data) throw new HttpError(404, "Profile not found");
-    res.json({ ok: true, reputation: mapReputation(row.data as Record<string, unknown>) });
+    res.json({
+      ok: true,
+      reputation: mapReputation(row.data as Record<string, unknown>, { forOwner: true }),
+    });
   } catch (error) {
     next(error);
   }
