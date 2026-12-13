@@ -27,6 +27,8 @@ import metaRouter from "./routes/meta.js";
 import homeRouter from "./routes/home.js";
 import socialRouter from "./routes/social.js";
 import rhiveRouter from "./routes/rhive.js";
+import earlyAdoptersRouter from "./routes/earlyAdopters.js";
+import webhooksEarlyAdoptersRouter from "./routes/webhooksEarlyAdopters.js";
 import { requireUser } from "./middleware/auth.js";
 import { adminLimiter, bountiesSubmitLimiter } from "./middleware/rateLimits.js";
 import { readEscrowUsdcBalance, readOwedObligationsUsdc } from "./services/escrow.js";
@@ -96,6 +98,8 @@ app.use("/api/payouts", payoutsRouter);
 app.use("/api/ads", adsRouter);
 app.use("/api/reputation", reputationRouter);
 app.use("/api/rhive", rhiveRouter);
+app.use("/api/early-adopters", earlyAdoptersRouter);
+app.use("/api/webhooks/early-adopters", webhooksEarlyAdoptersRouter);
 app.use("/api/projects", projectsRouter);
 app.use("/api/click-links", clickLinksRouter);
 app.use("/api/admin", adminPublicRouter);
@@ -271,10 +275,13 @@ async function runMaintenance(): Promise<void> {
     const reservations = await releaseExpiredAdReservations();
     const ads = await rotateAdBanners();
     const expired = await expireCampaigns();
+    const { expireEaSubscriptions, processEaGhostInvites } = await import("./services/earlyAdoptersCron.js");
+    const eaExpired = await expireEaSubscriptions();
+    const eaGhosts = await processEaGhostInvites();
     await checkEscrowSolvency();
-    if (vested || reservations || ads.completed || ads.promoted || expired) {
+    if (vested || reservations || ads.completed || ads.promoted || expired || eaExpired || eaGhosts) {
       console.log(
-        `[cron] vested ${vested}, reservations released ${reservations}, ads completed ${ads.completed}, ads promoted ${ads.promoted}, campaigns expired ${expired}`,
+        `[cron] vested ${vested}, reservations released ${reservations}, ads completed ${ads.completed}, ads promoted ${ads.promoted}, campaigns expired ${expired}, ea subs expired ${eaExpired}, ea ghosts ${eaGhosts}`,
       );
     }
   } catch (error) {

@@ -1,0 +1,38 @@
+# Early Adopters API
+
+Base: `GET/POST /api/early-adopters/*` on Render. **No Supabase client reads** for `ea_*` tables.
+
+## Env (Render)
+
+| Variable | Purpose |
+|----------|---------|
+| `X_OAUTH_CLIENT_ID` / `SECRET` / `EARLY_ADOPTERS_OAUTH_CALLBACK` | Tester apply X OAuth |
+| `EA_WEBHOOK_SECRET` | `Authorization: Bearer …` on subscription webhook |
+| `EARLY_ADOPTERS_REWARDS_ENABLED=true` | USDC rewards + `ea_apply_beta_payout` (default off) |
+
+Subscription USDC: **$250/mo** standard, **$200/mo** with RHIVE Silver+ at payment.
+
+## Founder
+
+- `GET /api/early-adopters/founder/gate` — qualifying bounties + subscription
+- `POST /api/early-adopters/subscription/intent` → pay treasury → `POST …/subscription/confirm` `{ publicRef, txSignature }`
+- `POST /api/webhooks/early-adopters` — same confirm via Bearer secret
+- `GET /api/early-adopters/directory?niche=&device=&available=true&minApproval=90`
+- `POST /api/early-adopters/invites` — `testerUserId` from directory entry
+
+## Tester
+
+- `GET /api/early-adopters/oauth/x/start` → browser → callback
+- `POST /api/early-adopters/apply`
+- `GET /api/early-adopters/apply/status`
+- `GET /api/early-adopters/invites?role=tester`
+- `POST /api/early-adopters/invites/:id/respond` `{ decision: accept|decline }`
+- Reports / messages / ratings on invite id
+
+## Admin (SIWS)
+
+- `GET /api/admin/early-adopters/applications?status=pending`
+- `POST /api/admin/early-adopters/applications/:id/review` `{ decision, reason? }`
+- `POST /api/admin/early-adopters/reports/:inviteId/override`
+
+SQL: `sql/early_adopters_module.sql` (step **6d** in `sql/SQL_RUN_ORDER.md`).

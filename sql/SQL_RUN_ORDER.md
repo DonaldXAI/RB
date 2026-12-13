@@ -55,6 +55,7 @@ Run **once**, in order (skip any you know you already applied):
 | 6 | `sql/campaign_telegram_broadcasts.sql` |
 | 6b | `sql/campaign_promo_ticker.sql` |
 | 6c | `sql/badge_multiplier_pay_tiers.sql` — 0.5x / 1.0x / 2.0x X pay tiers + backfill |
+| 6d | **`sql/early_adopters_module.sql`** — Early Adopters tables + RLS + beta payout RPC |
 | 7 | `sql/rhive_buyback_receipts.sql` |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |

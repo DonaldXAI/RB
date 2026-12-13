@@ -39,6 +39,11 @@ const EnvSchema = z.object({
   RHIVE_GOLD_USD: z.coerce.number().positive().default(250),
   /** Pools at or above this USDC need admin compliance approval before deposit. */
   CAMPAIGN_ADMIN_REVIEW_MIN_USDC: z.coerce.number().positive().default(500),
+  EARLY_ADOPTERS_REWARDS_ENABLED: z.string().optional(),
+  X_OAUTH_CLIENT_ID: z.string().optional(),
+  X_OAUTH_CLIENT_SECRET: z.string().optional(),
+  EARLY_ADOPTERS_OAUTH_CALLBACK: z.string().optional(),
+  EA_WEBHOOK_SECRET: z.string().optional(),
 });
 
 function parseCorsExtraOrigins(raw: string): string[] {
@@ -111,6 +116,11 @@ function loadConfig() {
     RHIVE_GOLD_USD: data.RHIVE_GOLD_USD,
     rhiveTiersEnabled: Boolean(RHIVE_MINT_ADDRESS),
     campaignAdminReviewMinUsdc: data.CAMPAIGN_ADMIN_REVIEW_MIN_USDC,
+    EARLY_ADOPTERS_REWARDS_ENABLED: data.EARLY_ADOPTERS_REWARDS_ENABLED === "true",
+    X_OAUTH_CLIENT_ID: data.X_OAUTH_CLIENT_ID?.trim() || undefined,
+    X_OAUTH_CLIENT_SECRET: data.X_OAUTH_CLIENT_SECRET?.trim() || undefined,
+    EARLY_ADOPTERS_OAUTH_CALLBACK: data.EARLY_ADOPTERS_OAUTH_CALLBACK?.trim() || undefined,
+    EA_WEBHOOK_SECRET: data.EA_WEBHOOK_SECRET?.trim() || undefined,
   };
 }
 
