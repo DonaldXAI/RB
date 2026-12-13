@@ -67,6 +67,9 @@ router.get("/config", (_req, res) => {
     rhiveDiscount: config.rhiveTiersEnabled,
     reputationOnly: !ea.rewardsEnabled,
     betaRewardsWalletConfigured: ea.betaRewardsWalletConfigured,
+    ...(ea.betaRewardsWalletConfigured && config.EA_BETA_REWARDS_WALLET_ADDRESS
+      ? { betaRewardsWallet: config.EA_BETA_REWARDS_WALLET_ADDRESS }
+      : {}),
   });
 });
 

@@ -17,6 +17,8 @@ Beta reward top-ups → **`EA_BETA_REWARDS_WALLET_ADDRESS`** (ledger tracks per-
 
 Launch steps: **`docs/EARLY_ADOPTERS_LAUNCH.md`**.
 
+`GET /config` when v2 wallet is set: `betaRewardsWalletConfigured: true` and `betaRewardsWallet` (public SPL destination for beta top-ups only).
+
 ## Founder
 
 - `GET /api/early-adopters/founder/gate` — qualifying bounties + subscription
