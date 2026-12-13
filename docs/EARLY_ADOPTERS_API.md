@@ -12,9 +12,13 @@ Base: `GET/POST /api/early-adopters/*` on Render. **No Supabase client reads** f
 
 Subscription USDC: **$250/mo** standard, **$200/mo** with RHIVE Silver+ at payment.
 
+Launch steps: **`docs/EARLY_ADOPTERS_LAUNCH.md`**.
+
 ## Founder
 
 - `GET /api/early-adopters/founder/gate` — qualifying bounties + subscription
+- `GET /api/early-adopters/founder/beta-balance` — balance / reserved / available (v2; safe when rewards off)
+- `POST …/founder/beta-balance/deposit-intent` / `…/confirm` — requires `EARLY_ADOPTERS_REWARDS_ENABLED=true`
 - `POST /api/early-adopters/subscription/intent` → pay treasury → `POST …/subscription/confirm` `{ publicRef, txSignature }`
 - `POST /api/webhooks/early-adopters` — same confirm via Bearer secret
 - `GET /api/early-adopters/directory?niche=&device=&available=true&minApproval=90`
@@ -26,8 +30,9 @@ Subscription USDC: **$250/mo** standard, **$200/mo** with RHIVE Silver+ at payme
 - `POST /api/early-adopters/apply`
 - `GET /api/early-adopters/apply/status`
 - `GET /api/early-adopters/invites?role=tester`
-- `POST /api/early-adopters/invites/:id/respond` `{ decision: accept|decline }`
-- Reports / messages / ratings on invite id
+- `POST /api/early-adopters/invites/:id/respond` `{ decision: accept|decline }` — on insufficient beta pool: `409` + `code: EA_INSUFFICIENT_BETA_BALANCE`
+- `GET /api/early-adopters/invites/:id/report` — read submitted report
+- `POST …/reports`, `POST …/reports/decide`, messages, ratings on invite id
 
 ## Admin (SIWS)
 

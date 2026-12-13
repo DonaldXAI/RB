@@ -112,7 +112,13 @@ app.use((_req, res) => {
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (error instanceof HttpError) {
     if (!res.headersSent) {
-      const body: { error: string; recovery?: Record<string, unknown> } = { error: error.message };
+      const body: { error: string; code?: string; recovery?: Record<string, unknown> } = {
+        error: error.message,
+      };
+      if (error.details && typeof error.details === "object" && !Array.isArray(error.details)) {
+        const d = error.details as Record<string, unknown>;
+        if (typeof d.code === "string") body.code = d.code;
+      }
       const recovery = sanitizeClientRecovery(error.details);
       if (recovery) body.recovery = recovery;
       res.status(error.status).json(body);

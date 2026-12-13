@@ -24,6 +24,14 @@ import {
   createSubscriptionIntent,
   subscriptionQuoteAmountUsdc,
 } from "../services/earlyAdoptersSubscription.js";
+import {
+  confirmBetaBalanceDeposit,
+  createBetaBalanceDepositIntent,
+  EA_MIN_REWARD_USDC,
+  getBetaBalance,
+  releaseInviteReserve,
+  reserveInviteReward,
+} from "../services/earlyAdoptersBetaBalance.js";
 
 const router = Router();
 const InviteId = z.string().uuid();
@@ -102,6 +110,43 @@ router.post("/subscription/intent", requireUser, async (req, res, next) => {
     if (wallet.error) throwDb(wallet.error, "load wallet");
     const intent = await createSubscriptionIntent(user.id, wallet.data?.wallet_address as string | null);
     res.json({ ok: true, ...intent });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/founder/beta-balance", requireUser, async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const bal = await getBetaBalance(user.id);
+    res.json({ ok: true, rewardsEnabled: earlyAdoptersConfig().rewardsEnabled, minRewardUsdc: EA_MIN_REWARD_USDC, ...bal });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/founder/beta-balance/deposit-intent", requireUser, async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    if (!earlyAdoptersConfig().rewardsEnabled) throw new HttpError(503, "USDC rewards are not enabled");
+    const body = parseBody(z.object({ amountUsdc: z.coerce.number().positive() }).strict(), req.body);
+    const intent = await createBetaBalanceDepositIntent(user.id, body.amountUsdc);
+    res.json({ ok: true, ...intent });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/founder/beta-balance/confirm", requireUser, async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const body = parseBody(z.object({ publicRef: z.string().min(1), txSignature: z.string().min(32) }).strict(), req.body);
+    const result = await confirmBetaBalanceDeposit({
+      founderId: user.id,
+      publicRef: body.publicRef,
+      txSignature: body.txSignature,
+    });
+    res.json(result);
   } catch (error) {
     next(error);
   }
@@ -337,7 +382,11 @@ router.post("/invites", requireUser, async (req, res, next) => {
     if ((active.count ?? 0) >= EA_MAX_ACTIVE_ACCEPTS_TESTER) throw new HttpError(409, "Tester has too many active missions");
 
     const ea = earlyAdoptersConfig();
-    const compensationType = ea.rewardsEnabled && (body.rewardUsdc ?? 0) > 0 ? "usdc" : "reputation_only";
+    const reward = asUsdc(body.rewardUsdc ?? 0);
+    if (ea.rewardsEnabled && reward > 0 && reward < EA_MIN_REWARD_USDC) {
+      throw new HttpError(400, `Minimum reward is ${EA_MIN_REWARD_USDC} USDC`);
+    }
+    const compensationType = ea.rewardsEnabled && reward > 0 ? "usdc" : "reputation_only";
 
     const inserted = await supabase
       .from("ea_invites")
@@ -348,7 +397,7 @@ router.post("/invites", requireUser, async (req, res, next) => {
         test_url: body.testUrl,
         instructions: body.instructions,
         checklist_items: body.checklistItems,
-        reward_usdc: compensationType === "usdc" ? body.rewardUsdc : null,
+        reward_usdc: compensationType === "usdc" ? reward : null,
         compensation_type: compensationType,
         status: "pending",
       })
@@ -399,6 +448,9 @@ router.post("/invites/:inviteId/respond", requireUser, async (req, res, next) =>
     }
 
     const due = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+    if (inv.data.compensation_type === "usdc" && asUsdc(inv.data.reward_usdc) > 0) {
+      await reserveInviteReward(inv.data.founder_id as string, inviteId, asUsdc(inv.data.reward_usdc));
+    }
     await supabase
       .from("ea_invites")
       .update({ status: "accepted", accepted_at: new Date().toISOString(), report_due_at: due })
@@ -430,6 +482,9 @@ router.post("/invites/:inviteId/withdraw", requireUser, async (req, res, next) =
     const inv = await supabase.from("ea_invites").select("*").eq("id", inviteId).maybeSingle();
     if (!inv.data || inv.data.tester_user_id !== user.id) throw new HttpError(404, "Invite not found");
     if (inv.data.status !== "accepted") throw new HttpError(409, "Invite is not active");
+    if (asUsdc(inv.data.reserved_usdc) > 0) {
+      await releaseInviteReserve(inv.data.founder_id as string, inviteId, asUsdc(inv.data.reserved_usdc));
+    }
     await supabase.from("ea_invites").update({ status: "withdrawn" }).eq("id", inviteId);
     const prof = await requireApprovedTester(user.id);
     await supabase
@@ -476,6 +531,33 @@ router.post("/invites/:inviteId/messages", requireUser, async (req, res, next) =
       .single();
     if (inserted.error) throwDb(inserted.error, "send ea message");
     res.status(201).json({ ok: true, message: inserted.data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/invites/:inviteId/report", requireUser, async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const inviteId = parseParams(InviteId, req.params.inviteId);
+    const inv = await assertInviteParticipant(inviteId, user.id);
+    if (!["report_submitted", "approved", "rejected"].includes(inv.status as string)) {
+      throw new HttpError(409, "No report for this invite yet");
+    }
+    const report = await supabase.from("ea_reports").select("*").eq("invite_id", inviteId).maybeSingle();
+    if (report.error) throwDb(report.error, "load ea report");
+    if (!report.data) throw new HttpError(404, "Report not found");
+    res.json({
+      ok: true,
+      report: {
+        id: report.data.id,
+        body: report.data.body,
+        screenshotUrls: report.data.screenshot_urls ?? [],
+        checklistAnswers: report.data.checklist_answers ?? {},
+        status: report.data.status,
+        createdAt: report.data.created_at,
+      },
+    });
   } catch (error) {
     next(error);
   }
@@ -555,6 +637,10 @@ router.post("/invites/:inviteId/reports/decide", requireUser, async (req, res, n
         completed_at: approved ? new Date().toISOString() : null,
       })
       .eq("id", inviteId);
+
+    if (!approved && asUsdc(inv.data.reserved_usdc) > 0) {
+      await releaseInviteReserve(inv.data.founder_id as string, inviteId, asUsdc(inv.data.reserved_usdc));
+    }
 
     if (approved) {
       const testerId = inv.data.tester_user_id as string;

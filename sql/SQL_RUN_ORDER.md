@@ -56,6 +56,7 @@ Run **once**, in order (skip any you know you already applied):
 | 6b | `sql/campaign_promo_ticker.sql` |
 | 6c | `sql/badge_multiplier_pay_tiers.sql` — 0.5x / 1.0x / 2.0x X pay tiers + backfill |
 | 6d | **`sql/early_adopters_module.sql`** — Early Adopters tables + RLS + beta payout RPC |
+| 6d-patch | **`sql/patch_early_adopters_used_transactions_purpose.sql`** — only if 6d ran before `ea_beta_balance` purpose existed |
 | 7 | `sql/rhive_buyback_receipts.sql` |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |
@@ -111,3 +112,19 @@ where proname in ('atomic_request_payout', 'queue_raider_payout');
 ```
 
 Expected: five bounty `action_type` values (or empty table); status check includes `pending_admin_review`.
+
+### Early Adopters (after step 6d)
+
+```sql
+-- Tables exist
+select to_regclass('public.ea_invites'), to_regclass('public.ea_tester_profiles');
+
+-- Subscription / beta tx purposes allowed
+select pg_get_constraintdef(oid)
+from pg_constraint
+where conrelid = 'public.used_transactions'::regclass
+  and conname = 'used_transactions_purpose_check';
+
+-- Payout RPC (v2 rewards)
+select proname from pg_proc where proname = 'ea_apply_beta_payout';
+```
