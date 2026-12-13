@@ -114,14 +114,14 @@ Verify in preview: /early-adopters, /early-adopters/directory, /early-adopters/i
 
 ---
 
-### Step 2 — Overview "Founder access" loading (blocker)
+### Step 2 — Overview / auth first paint (optional polish)
+
+**Browser QA:** In a real browser, auth resolves and the UI updates (sign-in CTA or gate). Automated tools that read HTML without running JS may still see old placeholder text in the **first response** — that is not an infinite client bug.
 
 ```
-On /early-adopters (overview), the "Founder access" section stays on "Loading your account…" forever when the user is logged out.
+Avoid "Loading your account…" in the server/first HTML for EA routes unless auth is truly unknown. Use client-only bootstrap or a neutral skeleton until the auth hook reports ready.
 
-Match /early-adopters/directory behavior: when auth is resolved and there is no session, show the same sign-in CTA card ("Sign in to check your founder access" + Sign in with X). When session exists, load gate from GET /api/early-adopters/founder/gate and show qualified/subscribe/directory state.
-
-Use the same auth/bootstrap hook as directory; ensure loading state clears on { user: null, ready: true }.
+First paint on EA pages should not imply a stuck account load. (Site-wide "Loading advertisements" in the banner strip is OK and out of EA scope.)
 ```
 
 ---
