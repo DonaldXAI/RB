@@ -23,6 +23,7 @@ import { earlyAdoptersConfig } from "../lib/earlyAdopters/config.js";
 import { mapPublicTesterCard } from "../lib/earlyAdopters/directoryMap.js";
 import { founderGateSnapshot, subscriptionAccess } from "../lib/earlyAdopters/founderGate.js";
 import { buildOAuthStart, exchangeOAuthCallback } from "../services/earlyAdoptersOAuth.js";
+import { rhiveBalanceForEligibilityRecheck } from "../services/eligibilityXRecheck.js";
 import {
   assessWalletForEarlyAdopters,
 } from "../services/earlyAdoptersWallet.js";
@@ -244,25 +245,56 @@ router.post("/apply", requireUser, eaApplyLimiter, async (req, res, next) => {
     const walletCheck = await assessWalletForEarlyAdopters(walletRow.data?.wallet_address as string | null);
     if (!walletCheck.ok) throw new HttpError(400, walletCheck.message);
 
-    const upsert = await supabase.from("ea_applications").upsert(
-      {
-        user_id: user.id,
-        status: "pending",
-        niches: body.niches,
-        devices: body.devices,
-        sample_feedback: body.sampleFeedback,
-        optional_social_url: body.optionalSocialUrl ?? null,
-        x_oauth_user_id: oauth.data.x_user_id,
-        x_username: oauth.data.x_username,
-        x_followers: oauth.data.x_followers ?? null,
-        wallet_tx_count: walletCheck.txCount,
-        wallet_first_tx_at: walletCheck.firstTxAt,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id" },
+    const rhiveSnap = await rhiveBalanceForEligibilityRecheck(
+      user.id,
+      walletRow.data?.wallet_address as string | null,
+      { fresh: true },
     );
-    if (upsert.error) throwDb(upsert.error, "save ea application");
-    res.json({ ok: true, status: "pending" });
+    const rhiveUsd = rhiveSnap.input.rhiveUsdValue;
+    const rhivePriority =
+      rhiveUsd >= config.RHIVE_EA_PRIORITY_USD && rhiveSnap.input.walletLinkedForRhive;
+
+    const applicationRow: Record<string, unknown> = {
+      user_id: user.id,
+      status: "pending",
+      niches: body.niches,
+      devices: body.devices,
+      sample_feedback: body.sampleFeedback,
+      optional_social_url: body.optionalSocialUrl ?? null,
+      x_oauth_user_id: oauth.data.x_user_id,
+      x_username: oauth.data.x_username,
+      x_followers: oauth.data.x_followers ?? null,
+      wallet_tx_count: walletCheck.txCount,
+      wallet_first_tx_at: walletCheck.firstTxAt,
+      rhive_usd_at_apply: rhiveUsd,
+      rhive_priority_review: rhivePriority,
+      updated_at: new Date().toISOString(),
+    };
+
+    const upsert = await supabase.from("ea_applications").upsert(applicationRow, { onConflict: "user_id" });
+    if (upsert.error) {
+      const msg = upsert.error.message.toLowerCase();
+      if (msg.includes("rhive_usd_at_apply") || msg.includes("rhive_priority_review")) {
+        delete applicationRow.rhive_usd_at_apply;
+        delete applicationRow.rhive_priority_review;
+        const fallback = await supabase.from("ea_applications").upsert(applicationRow, { onConflict: "user_id" });
+        if (fallback.error) throwDb(fallback.error, "save ea application");
+        res.json({
+          ok: true,
+          status: "pending",
+          rhivePriorityReview: rhivePriority,
+          rhiveUsdAtApply: rhiveUsd,
+        });
+        return;
+      }
+      throwDb(upsert.error, "save ea application");
+    }
+    res.json({
+      ok: true,
+      status: "pending",
+      rhivePriorityReview: rhivePriority,
+      rhiveUsdAtApply: rhiveUsd,
+    });
   } catch (error) {
     next(error);
   }

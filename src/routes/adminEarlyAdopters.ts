@@ -17,9 +17,28 @@ router.get("/applications", async (req, res, next) => {
       .from("ea_applications")
       .select("*")
       .eq("status", status)
-      .order("created_at", { ascending: false })
+      .order("rhive_usd_at_apply", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: true })
       .limit(50);
-    if (rows.error) throwDb(rows.error, "list ea applications");
+    if (rows.error) {
+      const msg = rows.error.message.toLowerCase();
+      if (msg.includes("rhive_usd_at_apply")) {
+        const fallback = await supabase
+          .from("ea_applications")
+          .select("*")
+          .eq("status", status)
+          .order("created_at", { ascending: false })
+          .limit(50);
+        if (fallback.error) throwDb(fallback.error, "list ea applications");
+        await logAdminAction(req, "ea.applications.list", "ea_application", "list", {
+          status,
+          count: fallback.data?.length ?? 0,
+        });
+        res.json({ ok: true, applications: fallback.data ?? [] });
+        return;
+      }
+      throwDb(rows.error, "list ea applications");
+    }
     await logAdminAction(req, "ea.applications.list", "ea_application", "list", { status, count: rows.data?.length ?? 0 });
     res.json({ ok: true, applications: rows.data ?? [] });
   } catch (error) {

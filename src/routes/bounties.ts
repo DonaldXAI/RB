@@ -31,7 +31,7 @@ import { currentUser, requireUser } from "../middleware/auth.js";
 import { bountiesSubmitLimiter } from "../middleware/rateLimits.js";
 import { publicCacheSeconds } from "../middleware/publicCache.js";
 import { afterVerifiedRaid } from "../services/campaignBroadcasts.js";
-import { getRhivePerksContext } from "../services/rhiveProfile.js";
+import { enforceRhivePerksForUser } from "../services/rhivePerksEnforce.js";
 import { gradeBountySubmission } from "../services/submissionGrader.js";
 import { refreshXPayTierIfStale } from "../services/xTierRefresh.js";
 import { isXStatusUrl, voluntaryXPostProof } from "../services/xOfficial.js";
@@ -153,7 +153,8 @@ export async function bountySubmitHandler(req: Request, res: Response, next: Nex
 
     assertRaiderCanSubmitWork(profileReload.data, campaign);
 
-    const rhiveCtx = await getRhivePerksContext(user.id);
+    const enforced = await enforceRhivePerksForUser(user.id, "bounty_submit");
+    const rhiveCtx = enforced.ctx;
     if (rhiveCtx.perksActive && rhiveCtx.activeTier) {
       const { canRaidPoolNow, raidPoolClosedReason } = await import("../lib/rhiveTier.js");
       const activatedAtMs = Date.parse(campaign.created_at);

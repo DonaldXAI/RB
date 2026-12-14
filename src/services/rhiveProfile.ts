@@ -23,7 +23,7 @@ export async function walletOnProfile(userId: string): Promise<string | null> {
   return wallet && wallet.length >= 32 ? wallet : null;
 }
 
-async function persistRhiveTier(userId: string, snapshot: RhiveTierSnapshot): Promise<void> {
+export async function persistRhiveTierSnapshot(userId: string, snapshot: RhiveTierSnapshot): Promise<void> {
   const updated = await supabase
     .from("profiles")
     .update({
@@ -112,7 +112,7 @@ export async function resolveRhiveTierForUser(
   }
 
   const snapshot = await resolveRhiveTierForWallet(wallet, { skipCache: options?.refresh });
-  await persistRhiveTier(userId, snapshot);
+  await persistRhiveTierSnapshot(userId, snapshot);
   return { wallet, snapshot, perksOptIn };
 }
 

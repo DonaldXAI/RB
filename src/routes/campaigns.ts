@@ -42,6 +42,8 @@ import type { RhiveTier } from "../lib/rhiveTier.js";
 import { verifyUsdcCredit } from "../services/helius.js";
 import { afterCampaignActivated } from "../services/campaignBroadcasts.js";
 import { resolveRhiveTierForWallet } from "../services/rhiveBalance.js";
+import { founderComplianceQueuePriority } from "../services/rhiveFounderUtility.js";
+import { trySetCampaignComplianceQueuePriority } from "../services/rhiveQueuePriority.js";
 import { founderRhivePerksOptIn, getRhivePerksContext } from "../services/rhiveProfile.js";
 
 const router = Router();
@@ -353,6 +355,11 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
       .single();
     if (inserted.error) throwDb(inserted.error, "launch campaign");
 
+    if (needsAdminReview) {
+      const priority = founderComplianceQueuePriority(founderCtx);
+      await trySetCampaignComplianceQueuePriority(inserted.data.id as string, priority);
+    }
+
     if (body.draftId) {
       await supabase
         .from("campaign_drafts")
@@ -371,6 +378,7 @@ router.post("/launch", campaignsLaunchLimiter, async (req, res, next) => {
       founderRhiveTier: founderTier,
       status: launchStatus,
       pendingAdminReview: needsAdminReview,
+      complianceQueuePriority: needsAdminReview ? founderComplianceQueuePriority(founderCtx) : 0,
       adminReviewMinUsdc: config.campaignAdminReviewMinUsdc,
       deposit: needsAdminReview
         ? null

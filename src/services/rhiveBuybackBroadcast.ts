@@ -158,6 +158,38 @@ export async function sumRaidhiveRevenueUsdc(periodStart: string, periodEnd: str
   return breakdown.raidhiveRevenueUsdc;
 }
 
+export function mapPublicBuybackReceipt(row: Record<string, unknown>) {
+  const tx = String(row.burn_tx_signature ?? "");
+  return {
+    receiptId: row.id,
+    periodStart: row.period_start,
+    periodEnd: row.period_end,
+    raidhiveRevenueUsdc: asUsdc(row.raidhive_revenue_usdc),
+    rhiveBoughtBack: Number(row.rhive_bought_back ?? 0),
+    rhiveBurned: Number(row.rhive_burned ?? 0),
+    burnTxSignature: tx,
+    burnTxUrl: tx ? `https://solscan.io/tx/${tx}` : null,
+    telegramSentAt: row.telegram_sent_at ?? null,
+    createdAt: row.created_at,
+  };
+}
+
+export async function listPublicBuybackReceipts(limit: number) {
+  const rows = await supabase
+    .from("rhive_buyback_receipts")
+    .select("*")
+    .order("period_end", { ascending: false })
+    .limit(limit);
+  if (rows.error) {
+    const msg = rows.error.message.toLowerCase();
+    if (msg.includes("rhive_buyback_receipts") && msg.includes("does not exist")) {
+      return [];
+    }
+    throwDb(rows.error, "list public buyback receipts");
+  }
+  return (rows.data ?? []).map((row) => mapPublicBuybackReceipt(row as Record<string, unknown>));
+}
+
 export async function loadBuybackReceiptById(receiptId: string) {
   const row = await supabase
     .from("rhive_buyback_receipts")

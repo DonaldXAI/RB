@@ -41,6 +41,8 @@ import { bumpAdStat } from "../lib/adStats.js";
 import { adsBookLimiter, adsClickLimiter, adsImpressionLimiter } from "../middleware/rateLimits.js";
 import { rhiveAdPriceUsdc } from "../lib/rhiveTier.js";
 import { verifyUsdcTransfer } from "../services/helius.js";
+import { adBannerQueuePriority } from "../services/rhiveFounderUtility.js";
+import { trySetAdBannerQueuePriority } from "../services/rhiveQueuePriority.js";
 import { getRhivePerksContext } from "../services/rhiveProfile.js";
 
 const router = Router();
@@ -314,6 +316,11 @@ router.post("/book", requireUser, adsBookLimiter, async (req, res, next) => {
     if (row.error) throwDb(row.error, "load ad booking");
 
     const bookingRow = row.data ? enrichAdBookingRow(row.data as unknown as AdRow) : null;
+    if (bookingRow?.id && bookingRow.status === "queued") {
+      const founderCtx = await getRhivePerksContext(user.id, { refresh: true });
+      const priority = adBannerQueuePriority(founderCtx.activeTier ?? "starter", founderCtx.perksActive);
+      await trySetAdBannerQueuePriority(String(bookingRow.id), priority);
+    }
     if (bookingRow?.id && bookingRow.status) {
       void afterAdBannerBooked(String(bookingRow.id), String(bookingRow.status)).catch((error) =>
         console.error("[ads] add-on promos failed", error),

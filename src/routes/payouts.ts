@@ -3,6 +3,9 @@ import { z } from "zod";
 import { asUsdc, assertWalletAddress, HttpError, MIN_PAYOUT_USDC, parseBody, supabase, throwDb } from "../config.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { payoutsRequestLimiter } from "../middleware/rateLimits.js";
+import { assertPayoutAgeGate } from "../lib/payoutEligibilityGate.js";
+import { logSecurityEvent } from "../lib/securityEventLog.js";
+import { enforceRhivePerksForUser } from "../services/rhivePerksEnforce.js";
 import { refreshXPayTierIfStale } from "../services/xTierRefresh.js";
 
 const router = Router();
@@ -83,6 +86,20 @@ router.post("/request", payoutsRequestLimiter, async (req, res, next) => {
       throw new HttpError(400, `Minimum payout is ${MIN_PAYOUT_USDC.toFixed(2)} USDC`);
     }
     const destinationWallet = assertWalletAddress(body.destinationWallet);
+
+    try {
+      await assertPayoutAgeGate(user.id);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 403) {
+        await logSecurityEvent({
+          userId: user.id,
+          kind: "payout.blocked_min_age",
+          details: { message: error.message },
+        });
+      }
+      throw error;
+    }
+    await enforceRhivePerksForUser(user.id, "payout_request");
 
     const profile = await supabase
       .from("profiles")

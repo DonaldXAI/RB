@@ -37,6 +37,13 @@ export const socialVerifyLimiter = limiter({
   keyGenerator: clientKey,
 });
 
+/** Full X eligibility verify — backs $RHIVE daily cap (max 3/UTC day at top tier). */
+export const eligibilityVerifyLimiter = limiter({
+  windowMs: 24 * 60 * 60 * 1000,
+  limit: 8,
+  keyGenerator: clientKey,
+});
+
 export const adsActionLimiter = limiter({
   windowMs: 60 * 1000,
   limit: 60,

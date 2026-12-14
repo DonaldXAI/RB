@@ -2,7 +2,10 @@ import { Router } from "express";
 import { z } from "zod";
 import { HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { buildProfileBadges } from "../lib/badges.js";
-import { nextEligibilityXCheckAt, nextXTierRefreshAt } from "../lib/eligibilityPolicy.js";
+import { evaluateEligibilityXRun, nextXTierRefreshAt } from "../lib/eligibilityPolicy.js";
+import { linkProfileWallet } from "../lib/profileWallet.js";
+import { logSecurityEvent } from "../lib/securityEventLog.js";
+import { rhiveBalanceForEligibilityRecheck } from "../services/eligibilityXRecheck.js";
 import { CREATOR_RULES_VERSION, readCreatorRules } from "../lib/creatorRules.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
 
@@ -84,6 +87,13 @@ router.get("/verification", async (req, res, next) => {
       verificationStatus,
     );
 
+    const rhive = await rhiveBalanceForEligibilityRecheck(
+      user.id,
+      row.data.wallet_address as string | null,
+      { fresh: false },
+    );
+    const xTiming = evaluateEligibilityXRun(notes, rhive.input, rhive.checkedAt);
+
     res.json({
       ok: true,
       status: pending.length === 0 ? "complete" : "pending",
@@ -93,12 +103,28 @@ router.get("/verification", async (req, res, next) => {
         (notes.eligibilityXLastCheckAt as string | undefined) ??
         (notes.eligibilityLastCheckAt as string | undefined) ??
         null,
-      nextXCheckAt: nextEligibilityXCheckAt(notes),
+      nextXCheckAt: xTiming.nextXCheckAt,
       nextXTierRefreshAt: nextXTierRefreshAt(notes),
+      rhiveRecheck: xTiming,
       xBadgeType: profileBadges.xBadgeType,
       raidHiveVerified: profileBadges.raidHiveVerified,
       badges: profileBadges.badges,
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/wallet", async (req, res, next) => {
+  try {
+    const user = currentUser(req);
+    const body = parseBody(
+      z.object({ walletAddress: z.string().trim().min(32).max(64) }).strict(),
+      req.body ?? {},
+    );
+    const wallet = await linkProfileWallet(user.id, body.walletAddress);
+    await logSecurityEvent({ userId: user.id, kind: "wallet.linked", details: { wallet } });
+    res.json({ ok: true, walletAddress: wallet });
   } catch (error) {
     next(error);
   }

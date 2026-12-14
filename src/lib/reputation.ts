@@ -1,6 +1,7 @@
 import { asUsdc } from "../config.js";
 import { buildProfileBadges } from "./badges.js";
 import { maskPublicDisplayName, maskPublicUsername } from "./maskPublicUsername.js";
+import { mapRhiveCosmetics } from "./rhiveCosmetics.js";
 
 export type MapReputationOptions = {
   /** Full handles for the profile owner only (`GET /api/reputation/me`). */
@@ -18,6 +19,10 @@ export function mapReputation(row: Record<string, unknown>, options: MapReputati
   const rawUsername = (row.x_username as string | null) ?? null;
   const rawDisplayName = (row.display_name as string | null) ?? null;
   const redact = !options.forOwner;
+  const rhiveCosmetics = mapRhiveCosmetics({
+    rhive_tier: row.rhive_tier as string | null,
+    rhive_perks_opt_in: row.rhive_perks_opt_in as boolean | null,
+  });
   return {
     profileId: row.id,
     xUsername: redact ? maskPublicUsername(rawUsername) : rawUsername,
@@ -42,6 +47,7 @@ export function mapReputation(row: Record<string, unknown>, options: MapReputati
     rhiveTier: (row.rhive_tier as string | null) ?? "starter",
     rhiveUsdValue: asUsdc(row.rhive_usd_value ?? 0),
     rhivePerksOptIn: row.rhive_perks_opt_in === true,
+    rhiveGoldSpotlight: rhiveCosmetics.rhiveGoldSpotlight,
   };
 }
 

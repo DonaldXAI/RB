@@ -1,4 +1,5 @@
 import { asUsdc } from "../config.js";
+import { complianceQueuePriorityForRow } from "./adminCampaignSort.js";
 
 type CampaignRow = Record<string, unknown> & {
   id: string;
@@ -23,6 +24,8 @@ type FounderEmbed = {
   x_username?: string | null;
   display_name?: string | null;
   wallet_address?: string | null;
+  rhive_tier?: string | null;
+  rhive_perks_opt_in?: boolean | null;
 } | null;
 
 export function mapAdminCampaign(row: CampaignRow) {
@@ -46,6 +49,7 @@ export function mapAdminCampaign(row: CampaignRow) {
     createdAt: row.created_at ?? null,
     adminComplianceReviewedAt: row.admin_compliance_reviewed_at ?? null,
     adminComplianceRejectionReason: row.admin_compliance_rejection_reason ?? null,
+    complianceQueuePriority: complianceQueuePriorityForRow(row, founder),
     founder: founder
       ? {
           profileId: founder.id ?? row.founder_id,
@@ -58,6 +62,6 @@ export function mapAdminCampaign(row: CampaignRow) {
 }
 
 export const ADMIN_CAMPAIGN_LIST_COLUMNS =
-  "id, founder_id, status, project_name, project_brief, deliverable_requirements, requires_x_post, disclosure_required, base_rates, total_budget_usdc, remaining_budget_usdc, ends_at, admin_compliance_reviewed_at, admin_compliance_rejection_reason, created_at";
+  "id, founder_id, status, project_name, project_brief, deliverable_requirements, requires_x_post, disclosure_required, base_rates, total_budget_usdc, remaining_budget_usdc, ends_at, admin_compliance_reviewed_at, admin_compliance_rejection_reason, compliance_queue_priority, created_at";
 
-export const ADMIN_CAMPAIGN_LIST_SELECT = `${ADMIN_CAMPAIGN_LIST_COLUMNS}, founder:profiles!founder_id (id, x_username, display_name, wallet_address)`;
+export const ADMIN_CAMPAIGN_LIST_SELECT = `${ADMIN_CAMPAIGN_LIST_COLUMNS}, founder:profiles!founder_id (id, x_username, display_name, wallet_address, rhive_tier, rhive_perks_opt_in)`;

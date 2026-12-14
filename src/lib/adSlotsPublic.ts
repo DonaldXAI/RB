@@ -10,7 +10,7 @@ import { adAddonCatalogList } from "../lib/adAddons.js";
 import { padAdSections } from "../lib/adSlots.js";
 
 export const publicAdBannerColumns =
-  "id, user_id, headline, image_url, target_url, status, starts_on, starts_at, ends_at, impressions, clicks, expires_at, created_at, price_usdc, addons, addon_fulfillment";
+  "id, user_id, headline, image_url, target_url, status, starts_on, starts_at, ends_at, impressions, clicks, expires_at, created_at, price_usdc, addons, addon_fulfillment, queue_priority";
 
 type AdRow = Record<string, unknown>;
 
@@ -32,7 +32,11 @@ export async function loadPublicAdSlotsPayload() {
   if (queued.error) throwDb(queued.error, "load queued ads");
 
   const visibleRows = (active.data ?? []) as AdRow[];
-  const queueRows = (queued.data ?? []) as AdRow[];
+  const queueRows = ((queued.data ?? []) as AdRow[]).sort((a, b) => {
+    const pri = Number(b.queue_priority ?? 0) - Number(a.queue_priority ?? 0);
+    if (pri !== 0) return pri;
+    return Date.parse(String(a.created_at ?? 0)) - Date.parse(String(b.created_at ?? 0));
+  });
   const padded = padAdSections(visibleRows, queueRows);
 
   return {

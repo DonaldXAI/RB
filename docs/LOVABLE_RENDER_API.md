@@ -57,7 +57,7 @@
 
 **Lovable:** Gate all $RHIVE UI (sync, perks enable, tier badges, discounted ads, pool timers) on `rhive.tiersEnabled === true` from `/api/rhive/config`. When false, hide or show “coming soon” and do not call `POST /api/rhive/sync` or perks routes (they return **503**).
 
-**Optional for users:** $RHIVE does **not** replace eligibility or X pay badge payouts. X/Telegram social verifies are optional (not payout gates). Checking tier is optional (`POST /api/rhive/sync`). **Perks apply only after** `POST /api/rhive/perks/enable` (wallet on profile). Without opt-in, raids behave as before (X `badge_multiplier` only, no pool timers, full founder/ad fees).
+**Optional for users:** $RHIVE does **not** replace eligibility or X pay badge payouts (holding can only shorten **time between** X re-checks when a payout wallet is linked). X/Telegram social verifies are optional (not payout gates). Checking tier is optional (`POST /api/rhive/sync`). **Perks apply only after** `POST /api/rhive/perks/enable` (wallet on profile). Without opt-in, raids behave as before (X `badge_multiplier` only, no pool timers, full founder/ad fees).
 
 | Tier | USD held in profile wallet | RaidHive perks (when opted in) |
 |------|----------------------------|----------------|
@@ -67,8 +67,11 @@
 
 | Route | Purpose |
 |-------|---------|
-| `GET /api/rhive/config` | Public thresholds + perk summary |
+| `GET /api/rhive/config` | Public thresholds + `utility` bundle (recheck, EA priority, queues, security caps) |
+| `GET /api/rhive/utility` | Same `utility` object only |
+| `GET /api/rhive/buybacks?limit=12` | Public weekly buyback/burn receipts (Solscan links) |
 | `GET /api/rhive/tier?wallet=` | Read-only tier lookup (token page / Phantom) |
+| `POST /api/account/wallet` | Auth: link payout wallet (`{ walletAddress }`) — one wallet per account |
 | `GET /api/rhive/me` | Auth: cached tier for linked `wallet_address` |
 | `POST /api/rhive/sync` | Auth: optional tier check (display only) |
 | `POST /api/rhive/perks/enable` | Auth: turn on holder perks (refresh tier) |
@@ -77,7 +80,9 @@
 
 **Enforcement (opt-in only):** `POST /api/verify` applies payout bonus + pool windows when `perksActive`. Founder fees / ad discount when founder opted in. `POST /api/ads/book` accepts **$90** USDC for opted-in Gold.
 
-**Lovable:** Settings toggle → `perks/enable` | `perks/disable`; “Check my tier” → `sync` without enabling; show `perksActive` from `GET /api/rhive/me`.
+**Lovable:** Settings toggle → `perks/enable` | `perks/disable`; “Check my tier” → `sync` without enabling; show `perksActive` from `GET /api/rhive/me`. Prefer `POST /api/account/wallet` over raw Supabase wallet updates (exclusivity checks). **Leaderboard:** show `rhiveGoldSpotlight` when true (Gold + perks). **Token page / dashboard:** `GET /api/rhive/buybacks`. **EA apply:** show `rhivePriorityReview` when holding ≥ `utility.earlyAdoptersApply.priorityReviewUsd` USD of $RHIVE.
+
+**Security (server-enforced):** perks re-checked on bounty submit + payout request (auto-disable if below Silver); first payout ≥1 day after verification (`MIN_DAYS_VERIFIED_BEFORE_PAYOUT`); eligibility AI reviews capped per UTC day; `user_security_events` when SQL applied (`sql/rhive_utility_extensions.sql`).
 
 ### Telegram channel broadcasts (backend → `@RaidHive` channel)
 
@@ -423,7 +428,7 @@ Failure (**400**): `{ "error": "…", "recovery": { "stillAwaitingDeposit": true
 
 `passed` === `isCryptoVerified === true` **and** `verificationStatus === "verified"`.
 
-`POST /api/eligibility/verify` — body `{}`, **X eligibility at most every 10 days** (`nextXCheckAt` on status/429). Does **not** use X again for wallet-only finish. Timeline sample is **skipped** when age, reach, or lifetime posts already fail (1 X user lookup only). Response **`passed`** = full verified including wallet.
+`POST /api/eligibility/verify` — body `{}`. Default **10-day** X re-check cooldown (`nextXCheckAt` on status/429). **`$RHIVE` on the linked profile wallet** (current on-chain balance at verify) only **shortens the wait** — never auto-pass: ≥$5 → 48h, ≥$10 → 24h, ≥$20 → no min gap but **max 3 checks per UTC day** per account. One wallet per RaidHive profile (unique index). Does **not** use X again for wallet-only finish. Timeline sample is **skipped** when age, reach, or lifetime posts already fail (1 X user lookup only). Response **`passed`** = full verified including wallet. Status includes `rhiveRecheck`, `rhiveRecheckTiers`; public tiers in `GET /api/rhive/config` → `eligibilityRecheck`.
 
 `POST /api/eligibility/complete-wallet` — body `{}`, **no X API**. After X checklist passed but wallet was missing: user saves wallet on profile, then calls this to get `raidHiveVerified` without waiting 10 days.
 

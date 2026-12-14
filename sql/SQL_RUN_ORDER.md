@@ -59,6 +59,7 @@ Run **once**, in order (skip any you know you already applied):
 | 6d-patch | **`sql/patch_early_adopters_used_transactions_purpose.sql`** — only if 6d ran before `ea_beta_balance` purpose existed |
 | 6d-rls | **`sql/early_adopters_rls_explicit_deny.sql`** — explicit deny policies on all `ea_*` tables (recommended) |
 | 7 | `sql/rhive_buyback_receipts.sql` |
+| 7b | `sql/rhive_utility_extensions.sql` — EA priority columns, ad/campaign queue priority, `user_security_events` |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |
 | 10 | `sql/remove_payout_social_gates.sql` — only if payouts still error on Telegram/X follow |

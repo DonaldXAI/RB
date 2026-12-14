@@ -37,6 +37,17 @@ const EnvSchema = z.object({
   RHIVE_MINT_ADDRESS: z.string().min(32).optional(),
   RHIVE_SILVER_USD: z.coerce.number().positive().default(50),
   RHIVE_GOLD_USD: z.coerce.number().positive().default(250),
+  /** $RHIVE USD on profile wallet — faster X eligibility re-check (not auto-verify). */
+  RHIVE_X_RECHECK_USD_TIER1: z.coerce.number().positive().default(5),
+  RHIVE_X_RECHECK_USD_TIER2: z.coerce.number().positive().default(10),
+  RHIVE_X_RECHECK_USD_TIER3: z.coerce.number().positive().default(20),
+  RHIVE_X_RECHECK_MAX_PER_DAY: z.coerce.number().int().positive().max(10).default(3),
+  RHIVE_EA_PRIORITY_USD: z.coerce.number().positive().default(5),
+  RHIVE_FOUNDER_GOLD_COMPLIANCE_PRIORITY: z.coerce.number().int().min(0).max(100).default(10),
+  RHIVE_AD_QUEUE_PRIORITY_GOLD: z.coerce.number().int().default(20),
+  RHIVE_AD_QUEUE_PRIORITY_SILVER: z.coerce.number().int().default(10),
+  MIN_DAYS_VERIFIED_BEFORE_PAYOUT: z.coerce.number().int().min(0).max(30).default(1),
+  ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY: z.coerce.number().int().positive().max(20).default(5),
   /** Pools at or above this USDC need admin compliance approval before deposit. */
   CAMPAIGN_ADMIN_REVIEW_MIN_USDC: z.coerce.number().positive().default(500),
   EARLY_ADOPTERS_REWARDS_ENABLED: z.string().optional(),
@@ -105,6 +116,14 @@ function loadConfig() {
   if (data.RHIVE_GOLD_USD <= data.RHIVE_SILVER_USD) {
     throw new Error("RHIVE_GOLD_USD must be greater than RHIVE_SILVER_USD");
   }
+  if (
+    data.RHIVE_X_RECHECK_USD_TIER1 >= data.RHIVE_X_RECHECK_USD_TIER2 ||
+    data.RHIVE_X_RECHECK_USD_TIER2 >= data.RHIVE_X_RECHECK_USD_TIER3
+  ) {
+    throw new Error(
+      "RHIVE_X_RECHECK_USD tiers must be strictly increasing (tier1 < tier2 < tier3)",
+    );
+  }
 
   return {
     ...data,
@@ -116,6 +135,16 @@ function loadConfig() {
     RHIVE_MINT_ADDRESS,
     RHIVE_SILVER_USD: data.RHIVE_SILVER_USD,
     RHIVE_GOLD_USD: data.RHIVE_GOLD_USD,
+    RHIVE_X_RECHECK_USD_TIER1: data.RHIVE_X_RECHECK_USD_TIER1,
+    RHIVE_X_RECHECK_USD_TIER2: data.RHIVE_X_RECHECK_USD_TIER2,
+    RHIVE_X_RECHECK_USD_TIER3: data.RHIVE_X_RECHECK_USD_TIER3,
+    RHIVE_X_RECHECK_MAX_PER_DAY: data.RHIVE_X_RECHECK_MAX_PER_DAY,
+    RHIVE_EA_PRIORITY_USD: data.RHIVE_EA_PRIORITY_USD,
+    RHIVE_FOUNDER_GOLD_COMPLIANCE_PRIORITY: data.RHIVE_FOUNDER_GOLD_COMPLIANCE_PRIORITY,
+    RHIVE_AD_QUEUE_PRIORITY_GOLD: data.RHIVE_AD_QUEUE_PRIORITY_GOLD,
+    RHIVE_AD_QUEUE_PRIORITY_SILVER: data.RHIVE_AD_QUEUE_PRIORITY_SILVER,
+    MIN_DAYS_VERIFIED_BEFORE_PAYOUT: data.MIN_DAYS_VERIFIED_BEFORE_PAYOUT,
+    ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY: data.ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY,
     rhiveTiersEnabled: Boolean(RHIVE_MINT_ADDRESS),
     campaignAdminReviewMinUsdc: data.CAMPAIGN_ADMIN_REVIEW_MIN_USDC,
     EARLY_ADOPTERS_REWARDS_ENABLED: data.EARLY_ADOPTERS_REWARDS_ENABLED === "true",

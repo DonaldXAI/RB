@@ -17,6 +17,7 @@ import {
   type BuybackReceiptRow,
 } from "../lib/adminRhive.js";
 import { ADMIN_CAMPAIGN_LIST_SELECT, mapAdminCampaign } from "../lib/adminCampaign.js";
+import { sortCampaignsForAdminReview } from "../lib/adminCampaignSort.js";
 import { ADMIN_PAYOUT_LIST_SELECT, mapAdminPayout, summarizeBatchConfirm } from "../lib/adminPayout.js";
 import { ADMIN_SUBMISSION_LIST_SELECT, mapAdminSubmission } from "../lib/adminSubmission.js";
 import { ADMIN_USER_LIST_COLUMNS, mapAdminUser } from "../lib/adminUser.js";
@@ -161,9 +162,12 @@ router.get("/campaigns", async (req, res, next) => {
     if (query.status) request = request.eq("status", query.status);
     const rows = await request;
     if (rows.error) throwDb(rows.error, "list campaigns");
-    const campaigns = (rows.data ?? []).map((row) =>
+    let campaigns = (rows.data ?? []).map((row) =>
       mapAdminCampaign(row as Record<string, unknown> & { id: string; founder_id: string; status: string }),
     );
+    if (query.status === "pending_admin_review") {
+      campaigns = sortCampaignsForAdminReview(campaigns);
+    }
     await logAdminAction(req, "campaigns.list", "campaign", "list", {
       status: query.status ?? null,
       limit: query.limit,

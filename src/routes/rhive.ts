@@ -9,7 +9,12 @@ import {
   type RhiveTier,
 } from "../lib/rhiveTier.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
+import { publicCacheSeconds } from "../middleware/publicCache.js";
+import { publicRhiveUtilityConfig } from "../lib/rhiveUtilityConfig.js";
 import { resolveRhiveTierForWallet } from "../services/rhiveBalance.js";
+import { listPublicBuybackReceipts } from "../services/rhiveBuybackBroadcast.js";
+import { assertProfileOwnsExclusiveWallet } from "../services/eligibilityXRecheck.js";
+import { enforceRhivePerksForUser } from "../services/rhivePerksEnforce.js";
 import {
   getRhivePerksContext,
   resolveRhiveTierForUser,
@@ -45,8 +50,25 @@ router.get("/config", (_req, res) => {
         silver: publicRhivePerks("silver"),
         gold: publicRhivePerks("gold"),
       },
+      utility: publicRhiveUtilityConfig(),
     },
   });
+});
+
+router.get("/utility", (_req, res) => {
+  res.json({ ok: true, utility: publicRhiveUtilityConfig() });
+});
+
+const buybackLimit = z.coerce.number().int().min(1).max(48).default(12);
+
+router.get("/buybacks", publicCacheSeconds(120), async (req, res, next) => {
+  try {
+    const limit = buybackLimit.parse(req.query.limit ?? 12);
+    const receipts = await listPublicBuybackReceipts(limit);
+    res.json({ ok: true, receipts });
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.get("/tier", async (req, res, next) => {
@@ -87,6 +109,7 @@ router.post("/sync", async (req, res, next) => {
     if (!wallet) {
       throw new HttpError(400, "Link a Solana wallet on your profile before checking $RHIVE tier");
     }
+    await assertProfileOwnsExclusiveWallet(user.id, wallet);
     if (!snapshot) {
       throw new HttpError(503, "$RHIVE tier lookup is not available yet");
     }
@@ -114,8 +137,10 @@ router.post("/perks/enable", async (req, res, next) => {
     if (!wallet) {
       throw new HttpError(400, "Link a Solana wallet on your profile before enabling $RHIVE perks");
     }
+    await assertProfileOwnsExclusiveWallet(user.id, wallet);
     await setRhivePerksOptIn(user.id, true);
-    const ctx = await getRhivePerksContext(user.id, { refresh: true });
+    const enforced = await enforceRhivePerksForUser(user.id, "perks_enable");
+    const ctx = enforced.ctx;
     res.json({
       ok: true,
       perksOptIn: true,

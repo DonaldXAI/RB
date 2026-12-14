@@ -38,6 +38,8 @@ router.get("/", publicCacheSeconds(60), async (req, res, next) => {
         xBadgeType: rep.xBadgeType,
         raidHiveVerified: rep.raidHiveVerified,
         badges: rep.badges,
+        rhiveGoldSpotlight: rep.rhiveGoldSpotlight,
+        rhiveTier: rep.rhiveTier,
       };
     });
 
