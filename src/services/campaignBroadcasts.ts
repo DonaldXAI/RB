@@ -1,8 +1,12 @@
 import { asUsdc, supabase, throwDb } from "../config.js";
-import { RHIVE_GOLD_VIP_MINUTES, RHIVE_SILVER_EARLY_MINUTES } from "../lib/rhiveTier.js";
+import {
+  BOUNTY_CATEGORIES,
+  BOUNTY_CATEGORY_LABELS,
+  type BountyCategory,
+} from "../lib/bountyCategories.js";
 import { dollarTickerLabel } from "../lib/promoTicker.js";
 import { bountyCampaignBroadcastKeyboard } from "../lib/telegramKeyboards.js";
-import { launchCampaignUrl, sendTelegramChannelMessage } from "./telegramBroadcast.js";
+import { launchCampaignUrl, publicRaidhiveOrigin, sendTelegramChannelMessage } from "./telegramBroadcast.js";
 
 type CampaignRow = {
   id: string;
@@ -10,10 +14,55 @@ type CampaignRow = {
   project_handle: string | null;
   promo_ticker?: string | null;
   project_url?: string | null;
+  base_rates?: Record<string, number> | null;
   total_budget_usdc: number | string;
   remaining_budget_usdc: number | string;
   status: string;
 };
+
+const SUBMIT_WORK_PHRASE: Record<BountyCategory, string> = {
+  meme_pack: "memes or stickers",
+  lore_alpha: "lore or alpha content",
+  short_video: "short videos",
+  beta_test: "beta testnet feedback",
+  custom_task: "custom deliverables",
+};
+
+function fundedBountyCategories(baseRates: Record<string, number> | null | undefined): BountyCategory[] {
+  const rates = baseRates ?? {};
+  return BOUNTY_CATEGORIES.filter((cat) => Number(rates[cat] ?? 0) > 0);
+}
+
+function titleCaseWords(value: string): string {
+  return value.replace(/\b\w+/g, (word) => word.charAt(0).toUpperCase() + word.slice(1));
+}
+
+function fundedWorkTypeTitle(categories: BountyCategory[]): string {
+  if (!categories.length) return "Creator bounty";
+  return categories.map((cat) => titleCaseWords(BOUNTY_CATEGORY_LABELS[cat])).join(" · ");
+}
+
+function fundedCampaignLine(camp: CampaignBroadcastMeta, categories: BountyCategory[]): string {
+  const project = campaignTitle(camp);
+  const work = fundedWorkTypeTitle(categories);
+  const ticker = dollarTickerLabel(camp.promo_ticker);
+  const prefix = ticker ? `${ticker} ${work}` : work;
+  return `${prefix} · ${project}`;
+}
+
+function fundedSubmitPhrase(categories: BountyCategory[], promoTicker: string | null | undefined): string {
+  const list =
+    categories.length > 0
+      ? categories.map((cat) => SUBMIT_WORK_PHRASE[cat])
+      : ["creator deliverables"];
+  const work =
+    list.length === 1
+      ? list[0]!
+      : `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}`;
+  const ticker = dollarTickerLabel(promoTicker);
+  if (ticker) return `original ${ticker} ${work}`;
+  return `original ${work}`;
+}
 
 type BroadcastColumn =
   | "tg_funded_broadcast_at"
@@ -77,7 +126,9 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
 
   const row = await supabase
     .from("campaigns")
-    .select("id, project_name, project_handle, promo_ticker, project_url, total_budget_usdc, status")
+    .select(
+      "id, project_name, project_handle, promo_ticker, project_url, base_rates, total_budget_usdc, status",
+    )
     .eq("id", campaignId)
     .maybeSingle();
   if (row.error) throwDb(row.error, "load campaign for funded broadcast");
@@ -85,20 +136,20 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
 
   const camp = row.data as CampaignRow;
   const budget = asUsdc(camp.total_budget_usdc);
+  const categories = fundedBountyCategories(camp.base_rates ?? null);
+  const campaignLine = fundedCampaignLine(camp, categories);
+  const submitPhrase = fundedSubmitPhrase(categories, camp.promo_ticker);
+  const platformUrl = publicRaidhiveOrigin();
 
   const text = [
-    "<b>New USDC Bounty Live</b>",
+    "Bounty funded ✅",
     "",
-    `${broadcastTitleHtml(camp)} is live with <b>$${usd(budget)} USDC</b> for original creator work.`,
-    projectLinkLine(camp.project_url),
+    `Campaign: ${campaignLine}`,
+    `Budget: $${usd(budget)} USDC (escrow)`,
+    `Platform: ${platformUrl}`,
     "",
-    `<b>$RHIVE Silver</b> holders: ${RHIVE_SILVER_EARLY_MINUTES} min after Gold VIP window.`,
-    `<b>$RHIVE Gold</b> holders: ${RHIVE_GOLD_VIP_MINUTES} min VIP head start (enable perks in app).`,
-    "",
-    "Creators: submit original deliverables only (no paid likes, follows, or reposts).",
-  ]
-    .filter(Boolean)
-    .join("\n");
+    `Create & submit ${submitPhrase} per the campaign rubric to earn USDC. ($RHIVE is our ecosystem token; payouts are 100% USDC.)`,
+  ].join("\n");
 
   await sendTelegramChannelMessage(text, {
     buttons: bountyCampaignBroadcastKeyboard({
