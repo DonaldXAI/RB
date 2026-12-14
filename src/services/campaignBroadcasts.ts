@@ -119,11 +119,7 @@ function usd(amount: number): string {
   return amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-/** 1 — New raid funded (escrow confirmed). */
-export async function broadcastCampaignFunded(campaignId: string): Promise<void> {
-  const claimed = await claimCampaignBroadcast(campaignId, "tg_funded_broadcast_at");
-  if (!claimed) return;
-
+async function loadActiveCampaignForFundedBroadcast(campaignId: string): Promise<CampaignRow | null> {
   const row = await supabase
     .from("campaigns")
     .select(
@@ -132,9 +128,19 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
     .eq("id", campaignId)
     .maybeSingle();
   if (row.error) throwDb(row.error, "load campaign for funded broadcast");
-  if (!row.data || row.data.status !== "active") return;
+  if (!row.data || row.data.status !== "active") return null;
+  return row.data as CampaignRow;
+}
 
-  const camp = row.data as CampaignRow;
+/** Send current funded-bounty template to Telegram (no dedupe). */
+export async function sendCampaignFundedBroadcastNow(
+  campaignId: string,
+): Promise<{ ok: boolean; campaignId: string; telegramOk: boolean }> {
+  const camp = await loadActiveCampaignForFundedBroadcast(campaignId);
+  if (!camp) {
+    return { ok: false, campaignId, telegramOk: false };
+  }
+
   const budget = asUsdc(camp.total_budget_usdc);
   const categories = fundedBountyCategories(camp.base_rates ?? null);
   const campaignLine = fundedCampaignLine(camp, categories);
@@ -151,7 +157,7 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
     `Create & submit ${submitPhrase} per the campaign rubric to earn USDC. ($RHIVE is our ecosystem token; payouts are 100% USDC.)`,
   ].join("\n");
 
-  await sendTelegramChannelMessage(text, {
+  const result = await sendTelegramChannelMessage(text, {
     buttons: bountyCampaignBroadcastKeyboard({
       campaignId,
       promoTicker: camp.promo_ticker,
@@ -159,6 +165,40 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
       ctaText: "View bounty",
     }),
   });
+
+  return { ok: true, campaignId, telegramOk: result.ok };
+}
+
+/** 1 — New raid funded (escrow confirmed). */
+export async function broadcastCampaignFunded(campaignId: string): Promise<void> {
+  const claimed = await claimCampaignBroadcast(campaignId, "tg_funded_broadcast_at");
+  if (!claimed) return;
+  await sendCampaignFundedBroadcastNow(campaignId);
+}
+
+/** Admin / ops: re-post funded template for an active campaign. */
+export async function resendCampaignFundedBroadcast(campaignId: string): Promise<{
+  ok: boolean;
+  campaignId: string;
+  telegramOk: boolean;
+  message: string;
+}> {
+  const camp = await loadActiveCampaignForFundedBroadcast(campaignId);
+  if (!camp) {
+    return {
+      ok: false,
+      campaignId,
+      telegramOk: false,
+      message: "Campaign not found or not active",
+    };
+  }
+  const sent = await sendCampaignFundedBroadcastNow(campaignId);
+  return {
+    ...sent,
+    message: sent.telegramOk
+      ? "Funded bounty broadcast sent to Telegram channel"
+      : "Telegram send failed — check TELEGRAM_BOT_TOKEN and channel admin",
+  };
 }
 
 /** 2 — Pool ≤20% budget remaining (~80% filled). */

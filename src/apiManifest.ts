@@ -107,6 +107,7 @@ export const ROUTE_MANIFEST = [
   "POST /api/admin/submissions/override",
   "POST /api/admin/users/moderate",
   "POST /api/admin/campaigns/status",
+  "POST /api/admin/campaigns/broadcast-funded",
   "POST /api/admin/campaigns/compliance-review",
   "POST /api/admin/ads/:id/takedown",
   "GET /api/admin/rhive/revenue-summary",

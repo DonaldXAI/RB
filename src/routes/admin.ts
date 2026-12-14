@@ -4,6 +4,7 @@ import { AD_VISIBLE_SLOT_COUNT, asUsdc, HttpError, parseBody, parseParams, supab
 import { logAdminAction, logAdminActionOrThrow } from "../middleware/audit.js";
 import { requireAdmin } from "../middleware/adminAuth.js";
 import { verifyBatchPayoutTx } from "../services/helius.js";
+import { resendCampaignFundedBroadcast } from "../services/campaignBroadcasts.js";
 import {
   broadcastBuybackReceipt,
   createBuybackReceipt,
@@ -498,6 +499,48 @@ router.post("/campaigns/compliance-review", async (req, res, next) => {
         adminComplianceRejectionReason: data.admin_compliance_rejection_reason,
       },
       message: "Pool hidden; founder sees rejection reason via notifications.",
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/campaigns/broadcast-funded", async (req, res, next) => {
+  try {
+    const body = parseBody(
+      z.object({
+        campaignId: z.string().uuid().optional(),
+      }),
+      req.body ?? {},
+    );
+
+    let campaignId = body.campaignId;
+    if (!campaignId) {
+      const latest = await supabase
+        .from("campaigns")
+        .select("id")
+        .eq("status", "active")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (latest.error) throwDb(latest.error, "find active campaign for broadcast");
+      if (!latest.data?.id) throw new HttpError(404, "No active campaign found");
+      campaignId = latest.data.id as string;
+    }
+
+    const result = await resendCampaignFundedBroadcast(campaignId);
+    await logAdminActionOrThrow(req, "campaigns.broadcast_funded", "campaign", campaignId, {
+      telegramOk: result.telegramOk,
+    });
+
+    if (!result.ok) throw new HttpError(404, result.message);
+    if (!result.telegramOk) throw new HttpError(503, result.message);
+
+    res.json({
+      ok: true,
+      campaignId,
+      telegramOk: result.telegramOk,
+      message: result.message,
     });
   } catch (error) {
     next(error);
