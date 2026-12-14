@@ -56,9 +56,7 @@ function broadcastTitleHtml(row: CampaignBroadcastMeta): string {
   return `<b>${name}</b>`;
 }
 
-function bountyCtaLabel(row: CampaignBroadcastMeta, verb: string): string {
-  const ticker = dollarTickerLabel(row.promo_ticker);
-  if (ticker) return `${verb} ${ticker} →`;
+function bountyCtaLabel(_row: CampaignBroadcastMeta, verb: string): string {
   return `${verb} →`;
 }
 

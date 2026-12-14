@@ -1,30 +1,23 @@
 import { config } from "../config.js";
 import { dollarTickerLabel } from "./promoTicker.js";
 import type { InlineButton } from "../services/telegramBroadcast.js";
-import {
-  buyRhiveUrl,
-  publicRaidhiveOrigin,
-  raidCampaignUrl,
-} from "../services/telegramBroadcast.js";
-
-const KICKOFFIQ_URL = "https://kickoffiq.com";
+import { buyRhiveUrl, raidCampaignUrl } from "../services/telegramBroadcast.js";
 
 export function officialXProfileUrl(): string {
   return `https://x.com/${config.OFFICIAL_X_USERNAME}`;
 }
 
-/** Standard 2×2 footer — blue row, green row (Telegram inline keyboard styling). */
+function normalizeUrlHost(url: string): string | null {
+  try {
+    return new URL(url.trim()).href.replace(/\/$/, "").toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/** Shared footer — single $RHIVE token link (no duplicate site / Kickoff / X tiles). */
 export function raidHiveEcosystemKeyboard(): InlineButton[][] {
-  return [
-    [
-      { text: "🪙 $RHIVE", url: buyRhiveUrl(), style: "primary" },
-      { text: "🐝 USDC Bounties", url: publicRaidhiveOrigin(), style: "primary" },
-    ],
-    [
-      { text: "⚽ KickoffIQ", url: KICKOFFIQ_URL, style: "success" },
-      { text: `𝕏 @${config.OFFICIAL_X_USERNAME}`, url: officialXProfileUrl(), style: "success" },
-    ],
-  ];
+  return [[{ text: "🪙 $RHIVE", url: buyRhiveUrl(), style: "primary" }]];
 }
 
 /** Blue + green 2×2, then optional full-width red row (matches common buy-bot / shop layouts). */
@@ -39,8 +32,12 @@ export function bountyCampaignBroadcastKeyboard(input: {
 }): InlineButton[][] {
   const rows = [...raidHiveEcosystemKeyboard()];
   const site = input.projectUrl?.trim();
+  const rhiveToken = normalizeUrlHost(buyRhiveUrl());
+  const siteNorm = site ? normalizeUrlHost(site) : null;
+  const showProjectSite =
+    siteNorm && rhiveToken && siteNorm !== rhiveToken && !siteNorm.startsWith(`${rhiveToken}/`);
   const ticker = dollarTickerLabel(input.promoTicker ?? null);
-  if (site) {
+  if (showProjectSite && site) {
     rows.push([
       {
         text: ticker ? `🌐 ${ticker} site` : "🌐 Project site",

@@ -85,7 +85,7 @@
 
 | Event | Trigger | Buttons |
 |-------|---------|--------|
-| New raid funded | `verify-deposit` → campaign `active` | Row 1: **View bounty** → raid URL. Rows 2–3: **2×2 ecosystem** — `token.raidhive.xyz` (`$RHIVE`), `raidhive.xyz`, KickoffIQ, @RaidHive on X |
+| New raid funded | `verify-deposit` → campaign `active` | **$RHIVE** → token site; **View bounty →** → raid URL; optional **project site** row only when `project_url` ≠ token site |
 | Pool ~80% full | verified raid when `remaining ≤ 20%` of budget | Row 1: **Submit work**. Same **2×2 ecosystem** footer |
 | Raid completed | campaign `status=completed` | Row 1: **Launch a pool**. Same footer |
 | Sunday buyback | Cron + pending `rhive_buyback_receipts` row | Row 1: **Solscan** tx. Same footer |
