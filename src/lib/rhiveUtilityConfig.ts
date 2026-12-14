@@ -15,7 +15,9 @@ export function publicRhiveUtilityConfig() {
       maxChecksPerUtcDay: config.RHIVE_X_RECHECK_MAX_PER_DAY,
     },
     earlyAdoptersApply: {
-      /** Hold at least this USD in $RHIVE on profile wallet for priority review queue. */
+      /** Required to submit tester application (fresh on-chain at apply). */
+      minApplyUsd: config.RHIVE_EA_APPLY_MIN_USD,
+      /** Hold at least this USD for priority review queue (can be ≤ minApplyUsd). */
       priorityReviewUsd: config.RHIVE_EA_PRIORITY_USD,
     },
     founderCompliance: {

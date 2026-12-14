@@ -80,7 +80,7 @@
 
 **Enforcement (opt-in only):** `POST /api/verify` applies payout bonus + pool windows when `perksActive`. Founder fees / ad discount when founder opted in. `POST /api/ads/book` accepts **$90** USDC for opted-in Gold.
 
-**Lovable:** Settings toggle → `perks/enable` | `perks/disable`; “Check my tier” → `sync` without enabling; show `perksActive` from `GET /api/rhive/me`. Prefer `POST /api/account/wallet` over raw Supabase wallet updates (exclusivity checks). **Leaderboard:** show `rhiveGoldSpotlight` when true (Gold + perks). **Token page / dashboard:** `GET /api/rhive/buybacks`. **EA apply:** show `rhivePriorityReview` when holding ≥ `utility.earlyAdoptersApply.priorityReviewUsd` USD of $RHIVE.
+**Lovable:** Settings toggle → `perks/enable` | `perks/disable`; “Check my tier” → `sync` without enabling; show `perksActive` from `GET /api/rhive/me`. Prefer `POST /api/account/wallet` over raw Supabase wallet updates (exclusivity checks). **Leaderboard:** show `rhiveGoldSpotlight` when true (Gold + perks). **Token page / dashboard:** `GET /api/rhive/buybacks`. **EA apply:** gate submit on `GET /api/early-adopters/apply/status` → `canSubmitApplication` and `rhiveApply.meetsRhiveMinimum` (min `utility.earlyAdoptersApply.minApplyUsd`, default $100). Priority badge when `rhiveApply.rhivePriorityReview` (≥ `priorityReviewUsd`).
 
 **Security (server-enforced):** perks re-checked on bounty submit + payout request (auto-disable if below Silver); first payout ≥1 day after verification (`MIN_DAYS_VERIFIED_BEFORE_PAYOUT`); eligibility AI reviews capped per UTC day; `user_security_events` when SQL applied (`sql/rhive_utility_extensions.sql`).
 

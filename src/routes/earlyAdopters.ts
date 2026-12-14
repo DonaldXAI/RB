@@ -23,7 +23,10 @@ import { earlyAdoptersConfig } from "../lib/earlyAdopters/config.js";
 import { mapPublicTesterCard } from "../lib/earlyAdopters/directoryMap.js";
 import { founderGateSnapshot, subscriptionAccess } from "../lib/earlyAdopters/founderGate.js";
 import { buildOAuthStart, exchangeOAuthCallback } from "../services/earlyAdoptersOAuth.js";
-import { rhiveBalanceForEligibilityRecheck } from "../services/eligibilityXRecheck.js";
+import {
+  assertEarlyAdopterRhiveApplyMinimum,
+  loadEarlyAdopterRhiveApplySnapshot,
+} from "../lib/earlyAdopters/rhiveApply.js";
 import {
   assessWalletForEarlyAdopters,
 } from "../services/earlyAdoptersWallet.js";
@@ -73,6 +76,8 @@ router.get("/config", (_req, res) => {
     oauthConfigured: ea.oauthConfigured,
     subUsdc: { standard: ea.subStandardUsdc, discounted: ea.subDiscountedUsdc },
     rhiveDiscount: config.rhiveTiersEnabled,
+    rhiveApplyMinUsd: config.rhiveTiersEnabled ? config.RHIVE_EA_APPLY_MIN_USD : null,
+    rhivePriorityReviewUsd: config.rhiveTiersEnabled ? config.RHIVE_EA_PRIORITY_USD : null,
     reputationOnly: !ea.rewardsEnabled,
     betaRewardsWalletConfigured: ea.betaRewardsWalletConfigured,
     ...(ea.betaRewardsWalletConfigured && config.EA_BETA_REWARDS_WALLET_ADDRESS
@@ -245,14 +250,10 @@ router.post("/apply", requireUser, eaApplyLimiter, async (req, res, next) => {
     const walletCheck = await assessWalletForEarlyAdopters(walletRow.data?.wallet_address as string | null);
     if (!walletCheck.ok) throw new HttpError(400, walletCheck.message);
 
-    const rhiveSnap = await rhiveBalanceForEligibilityRecheck(
-      user.id,
-      walletRow.data?.wallet_address as string | null,
-      { fresh: true },
-    );
-    const rhiveUsd = rhiveSnap.input.rhiveUsdValue;
-    const rhivePriority =
-      rhiveUsd >= config.RHIVE_EA_PRIORITY_USD && rhiveSnap.input.walletLinkedForRhive;
+    const rhiveApply = await loadEarlyAdopterRhiveApplySnapshot(user.id);
+    assertEarlyAdopterRhiveApplyMinimum(rhiveApply);
+    const rhiveUsd = rhiveApply.rhiveUsdValue;
+    const rhivePriority = rhiveApply.rhivePriorityReview;
 
     const applicationRow: Record<string, unknown> = {
       user_id: user.id,
@@ -303,13 +304,30 @@ router.post("/apply", requireUser, eaApplyLimiter, async (req, res, next) => {
 router.get("/apply/status", requireUser, async (req, res, next) => {
   try {
     const user = currentUser(req);
-    const app = await supabase.from("ea_applications").select("status, reapply_after, created_at").eq("user_id", user.id).maybeSingle();
+    const [app, oauth] = await Promise.all([
+      supabase.from("ea_applications").select("status, reapply_after, created_at").eq("user_id", user.id).maybeSingle(),
+      supabase.from("ea_oauth_tokens").select("x_username").eq("user_id", user.id).maybeSingle(),
+    ]);
     if (app.error) throwDb(app.error, "load ea application");
+    if (oauth.error) throwDb(oauth.error, "load ea oauth");
     const tester = await loadTesterProfile(user.id);
+    const rhiveApply = await loadEarlyAdopterRhiveApplySnapshot(user.id);
+    const canApply =
+      !tester &&
+      app.data?.status !== "approved" &&
+      app.data?.status !== "pending" &&
+      Boolean(oauth.data) &&
+      rhiveApply.walletActivityOk &&
+      rhiveApply.meetsRhiveMinimum &&
+      (!app.data?.reapply_after || Date.parse(app.data.reapply_after as string) <= Date.now());
+
     res.json({
       ok: true,
       application: app.data ?? null,
       testerProfile: tester ? { alias: `Tester #${String(tester.tester_number).padStart(3, "0")}`, isAvailable: tester.is_available } : null,
+      xOAuthConnected: Boolean(oauth.data),
+      rhiveApply,
+      canSubmitApplication: canApply,
     });
   } catch (error) {
     next(error);
@@ -321,6 +339,10 @@ router.patch("/tester/availability", requireUser, async (req, res, next) => {
     const user = currentUser(req);
     const body = parseBody(z.object({ isAvailable: z.boolean() }).strict(), req.body);
     await requireApprovedTester(user.id);
+    if (body.isAvailable) {
+      const rhiveApply = await loadEarlyAdopterRhiveApplySnapshot(user.id);
+      assertEarlyAdopterRhiveApplyMinimum(rhiveApply);
+    }
     await supabase.from("ea_tester_profiles").update({ is_available: body.isAvailable }).eq("user_id", user.id);
     res.json({ ok: true, isAvailable: body.isAvailable });
   } catch (error) {

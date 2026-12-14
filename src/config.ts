@@ -43,6 +43,8 @@ const EnvSchema = z.object({
   RHIVE_X_RECHECK_USD_TIER3: z.coerce.number().positive().default(20),
   RHIVE_X_RECHECK_MAX_PER_DAY: z.coerce.number().int().positive().max(10).default(3),
   RHIVE_EA_PRIORITY_USD: z.coerce.number().positive().default(5),
+  /** Minimum $RHIVE USD on profile wallet to apply as Early Adopter tester. */
+  RHIVE_EA_APPLY_MIN_USD: z.coerce.number().positive().default(100),
   RHIVE_FOUNDER_GOLD_COMPLIANCE_PRIORITY: z.coerce.number().int().min(0).max(100).default(10),
   RHIVE_AD_QUEUE_PRIORITY_GOLD: z.coerce.number().int().default(20),
   RHIVE_AD_QUEUE_PRIORITY_SILVER: z.coerce.number().int().default(10),
@@ -140,6 +142,7 @@ function loadConfig() {
     RHIVE_X_RECHECK_USD_TIER3: data.RHIVE_X_RECHECK_USD_TIER3,
     RHIVE_X_RECHECK_MAX_PER_DAY: data.RHIVE_X_RECHECK_MAX_PER_DAY,
     RHIVE_EA_PRIORITY_USD: data.RHIVE_EA_PRIORITY_USD,
+    RHIVE_EA_APPLY_MIN_USD: data.RHIVE_EA_APPLY_MIN_USD,
     RHIVE_FOUNDER_GOLD_COMPLIANCE_PRIORITY: data.RHIVE_FOUNDER_GOLD_COMPLIANCE_PRIORITY,
     RHIVE_AD_QUEUE_PRIORITY_GOLD: data.RHIVE_AD_QUEUE_PRIORITY_GOLD,
     RHIVE_AD_QUEUE_PRIORITY_SILVER: data.RHIVE_AD_QUEUE_PRIORITY_SILVER,

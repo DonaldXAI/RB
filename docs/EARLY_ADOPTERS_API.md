@@ -32,8 +32,8 @@ Launch steps: **`docs/EARLY_ADOPTERS_LAUNCH.md`**.
 ## Tester
 
 - `GET /api/early-adopters/oauth/x/start` → browser → callback
-- `POST /api/early-adopters/apply`
-- `GET /api/early-adopters/apply/status`
+- `POST /api/early-adopters/apply` — requires linked wallet activity + **≥ `RHIVE_EA_APPLY_MIN_USD` (default $100) $RHIVE** on profile wallet at submit (fresh on-chain)
+- `GET /api/early-adopters/apply/status` — includes `rhiveApply`, `canSubmitApplication`, `xOAuthConnected`
 - `GET /api/early-adopters/invites?role=tester`
 - `POST /api/early-adopters/invites/:id/respond` `{ decision: accept|decline }` — on insufficient beta pool: `409` + `code: EA_INSUFFICIENT_BETA_BALANCE`
 - `GET /api/early-adopters/invites/:id/report` — read submitted report
