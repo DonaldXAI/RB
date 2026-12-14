@@ -156,7 +156,7 @@ export async function broadcastCampaignFunded(campaignId: string): Promise<void>
       campaignId,
       promoTicker: camp.promo_ticker,
       projectUrl: camp.project_url,
-      ctaText: `🎯 ${bountyCtaLabel(camp, "View bounty")}`,
+      ctaText: "View bounty",
     }),
   });
 }

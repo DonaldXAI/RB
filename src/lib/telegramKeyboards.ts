@@ -20,8 +20,7 @@ export function raidHiveEcosystemKeyboard(): InlineButton[][] {
   return [[{ text: "🪙 $RHIVE", url: buyRhiveUrl(), style: "primary" }]];
 }
 
-/** Blue + green 2×2, then optional full-width red row (matches common buy-bot / shop layouts). */
-/** Bounty channel post: ecosystem tiles, optional founder site, red CTA last. */
+/** Bounty channel post: View bounty (primary, left) + $RHIVE Site (secondary); optional founder site row. */
 export function bountyCampaignBroadcastKeyboard(input: {
   campaignId: string;
   promoTicker?: string | null;
@@ -30,7 +29,21 @@ export function bountyCampaignBroadcastKeyboard(input: {
   /** Defaults to raid detail page for `campaignId`. */
   ctaUrl?: string;
 }): InlineButton[][] {
-  const rows = [...raidHiveEcosystemKeyboard()];
+  const rows: InlineButton[][] = [
+    [
+      {
+        text: input.ctaText,
+        url: input.ctaUrl ?? raidCampaignUrl(input.campaignId),
+        style: "danger",
+      },
+      {
+        text: "$RHIVE Site",
+        url: buyRhiveUrl(),
+        style: "primary",
+      },
+    ],
+  ];
+
   const site = input.projectUrl?.trim();
   const rhiveToken = normalizeUrlHost(buyRhiveUrl());
   const siteNorm = site ? normalizeUrlHost(site) : null;
@@ -42,17 +55,11 @@ export function bountyCampaignBroadcastKeyboard(input: {
       {
         text: ticker ? `🌐 ${ticker} site` : "🌐 Project site",
         url: site,
-        style: "primary",
+        style: "success",
       },
     ]);
   }
-  rows.push([
-    {
-      text: input.ctaText,
-      url: input.ctaUrl ?? raidCampaignUrl(input.campaignId),
-      style: "danger",
-    },
-  ]);
+
   return rows;
 }
 
