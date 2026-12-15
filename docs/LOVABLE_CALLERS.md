@@ -43,9 +43,17 @@ CTA: `jupiterSwapUrl` from config — *Hold 250K $RHIVE for Real-Time Alerts*
 
 `GET /api/callers/leaderboard?period=30m|1h|4h|12h|24h|7d|30d|all&verified=true&platform=x|telegram&q=`
 
-Period list + labels: `GET /api/callers/config` → `leaderboardPeriods[]` (`id`, `label`, `cacheSeconds`). Stats for windows shorter than `all` are recomputed from published calls in that window (rank resets per period).
+Period list + labels: `GET /api/callers/config` → `leaderboardPeriods[]` (`id`, `label`, `cacheSeconds`). **Build period tabs from this array** — do not hardcode.
+
+**Default selected period:** `7d` (not `all`). Persist user choice in `localStorage` key `callersLeaderboardPeriod`.
+
+Stats for windows shorter than `all` are recomputed from published calls in that window (rank resets per period).
 
 Columns: Rank, Caller (avatar, handle, platform icon, verified badge), Alpha Score pill, Calls, Win Rate, Avg Peak, Rug Rate, actions (drawer + share).
+
+**Avg Peak column:** if `stats.avgPeakMultiple === null`, show **—** (never `0.00x`, never fake `1.00x`). If number, format e.g. `2.4x`.
+
+**Footer micro-copy:** show `disclaimer` from config under the table. Add an info icon or “How we track” popover using `trackingNote` from the same config response.
 
 ### Live feed
 
@@ -58,9 +66,28 @@ Poll every 30–60s when Alpha Pro + **Live feed** toggle on (default **on** for
 - `feedLocked` → blur row + unlock CTA
 - Links when unlocked: `postUrl`, **`dexscreenerUrl` (primary chart)**, optional `jupiterUrl` (swap aggregator — not exclusive). RHIVE holder CTA uses Jupiter USDC→RHIVE only.
 
-### Profile drawer
+### Profile drawer + shareable URL
 
-`GET /api/callers/by-handle/:handle?wallet=`
+**Routes:**
+
+- `/callers` — leaderboard + feed
+- `/callers/@:handle` or `/callers/:handle` — deep-link opens same profile drawer/page (normalize `@` off handle before API)
+
+`GET /api/callers/by-handle/:handle?wallet=` — profile **stats** are all-time from `caller_stats`; only the leaderboard endpoint takes `period`.
+
+**Caller header:**
+
+- Avatar from `avatarUrl` (fallback: initials)
+- `@handle` + `displayName`
+- If `claimed === false`: subtle pill **Tracked** + `profileLabel` text (“Tracked from public X posts, unclaimed”) — **not** “Joined RaidHive”
+- If `claimed`: show `bio` when present; optional **Claim this profile** CTA → auth + claim flow
+- Verified badges: `rhiveVerified`, `identityVerified` when true
+
+**Caller stats row:** same null rules — `avgPeakMultiple === null` → **—**. Win rate / rug rate as % with 1 decimal max.
+
+**Call history table:** only what API returns (dead/low-MC calls are server-hidden). Columns: time, symbol, entry MC, peak MC, current MC, **peakMultiple** (e.g. `1.8x`), win/rug chips. Primary external link per row: **`dexscreenerUrl`**; secondary `postUrl` (“View post”). Format MC compact (`$1.4K`, `$2.3M`).
+
+**Share:** copy profile URL `https://raidhive.xyz/callers/@{handle}`; use Web Share API when available.
 
 ### Submit call
 
@@ -75,7 +102,25 @@ Auth + `POST /api/callers/claim`
 
 ### Share scorecard
 
-Client-side PNG (`html-to-image` or canvas): rank, alpha score, win rate, avg multiple, `raidhive.xyz/callers` watermark, Post to X + Download.
+Client-side PNG (`html-to-image` or canvas): rank, alpha score, win rate, avg multiple (skip line if null), `raidhive.xyz/callers` watermark, Post to X + Download.
+
+### Feed empty / marketing fallback
+
+When `GET /api/callers/feed` returns few rows (free tier or quiet period), show 2–3 **house tiles** below feed — not KickoffIQ:
+
+1. Hold 250K $RHIVE → Alpha live feed (`rhiveJupiterUrl` from config)
+2. Claim your caller profile → `/callers` claim docs / wallet connect
+3. Bounties → existing bounties route
+
+### Launch checklist (frontend)
+
+- [ ] Period tabs from `leaderboardPeriods`; default **7d**
+- [ ] `avgPeakMultiple` null → **—** everywhere (leaderboard, drawer, scorecard)
+- [ ] Tracked vs claimed labeling (`profileLabel`, no bio when unclaimed)
+- [ ] Deep link `/callers/@handle`
+- [ ] `trackingNote` visible once (tooltip), not buried
+- [ ] Dex link primary on each call row
+- [ ] No KickoffIQ anywhere (see top of doc)
 
 ### Navbar
 

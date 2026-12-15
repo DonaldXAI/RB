@@ -5,6 +5,7 @@ import {
   shouldShowCallPublicly,
 } from "../lib/callerMcMath.js";
 import { evaluateDexQuality, fetchDexScreenerTokensBatch } from "./dexscreener.js";
+import { callNeedsGeckoPeakBackfill, estimatePeakMcFromGeckoSinceCall } from "./geckoCallPeak.js";
 import { refreshAllCallerRanksDb, refreshCallerStatsDb } from "./callerAnalytics.js";
 
 type CallRow = {
@@ -55,6 +56,8 @@ function recomputeWinState(input: {
   winEligibleSince: Date | null;
   isWin: boolean;
   isRug: boolean;
+  calledAt: Date;
+  minutesSinceCall: number;
   now: Date;
 }): { winEligibleSince: Date | null; isWin: boolean } {
   if (input.isRug) {
@@ -62,8 +65,11 @@ function recomputeWinState(input: {
   }
   const sustainMs = config.CALLER_WIN_SUSTAIN_MINUTES * 60 * 1000;
   let winEligibleSince = input.winEligibleSince;
-  if (input.entryMc > 0 && input.peakMc >= input.entryMc * 2) {
-    if (!winEligibleSince) winEligibleSince = input.now;
+  const hitDouble = input.entryMc > 0 && input.peakMc >= input.entryMc * 2;
+  if (hitDouble) {
+    if (!winEligibleSince) {
+      winEligibleSince = input.now;
+    }
   } else {
     winEligibleSince = null;
   }
@@ -71,15 +77,24 @@ function recomputeWinState(input: {
     return { winEligibleSince: input.winEligibleSince, isWin: true };
   }
   let isWin = false;
-  if (winEligibleSince && input.now.getTime() - winEligibleSince.getTime() >= sustainMs) {
-    isWin = true;
+  if (hitDouble) {
+    const matured = input.minutesSinceCall >= config.CALLER_WIN_SUSTAIN_MINUTES;
+    if (matured) {
+      const since =
+        winEligibleSince ??
+        new Date(input.calledAt.getTime() + sustainMs);
+      return { winEligibleSince: since, isWin: true };
+    }
+    if (winEligibleSince && input.now.getTime() - winEligibleSince.getTime() >= sustainMs) {
+      isWin = true;
+    }
   }
   return { winEligibleSince, isWin };
 }
 
 export async function reconcileCallerCallPrices(options?: {
   maxAgeDays?: number;
-}): Promise<{ updated: number; skippedNoDex: number; errors: number; hidden: number }> {
+}): Promise<{ updated: number; skippedNoDex: number; errors: number; hidden: number; geckoPeaks: number }> {
   const maxAgeDays = options?.maxAgeDays ?? 90;
   const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1000).toISOString();
   const now = new Date();
@@ -95,7 +110,7 @@ export async function reconcileCallerCallPrices(options?: {
   if (rows.error) throwDb(rows.error, "load calls for price reconcile");
 
   const list = (rows.data ?? []) as CallRow[];
-  if (!list.length) return { updated: 0, skippedNoDex: 0, errors: 0, hidden: 0 };
+  if (!list.length) return { updated: 0, skippedNoDex: 0, errors: 0, hidden: 0, geckoPeaks: 0 };
 
   const uniqueCas = [...new Set(list.map((r) => r.token_ca.trim()))];
   const prices = await fetchDexScreenerTokensBatch(uniqueCas);
@@ -104,6 +119,8 @@ export async function reconcileCallerCallPrices(options?: {
   let skippedNoDex = 0;
   let errors = 0;
   let hidden = 0;
+  let geckoPeaks = 0;
+  const geckoCache = new Map<string, number | null>();
 
   for (const row of list) {
     const ca = row.token_ca.trim();
@@ -139,6 +156,29 @@ export async function reconcileCallerCallPrices(options?: {
       qualityPassed = quality.qualityPassed;
       if (live.symbol) tokenSymbol = live.symbol;
       if (live.name) tokenName = live.name;
+
+      const priceUsd = live.priceUsd ?? 0;
+      if (
+        priceUsd > 0 &&
+        callNeedsGeckoPeakBackfill({ entryMc, peakMc, currentMc, calledAt })
+      ) {
+        const cacheKey = `${ca}:${Math.floor(calledAt.getTime() / 1000)}`;
+        let geckoPeak = geckoCache.get(cacheKey);
+        if (geckoPeak === undefined) {
+          geckoPeak = await estimatePeakMcFromGeckoSinceCall({
+            tokenCa: ca,
+            calledAt,
+            currentMc,
+            currentPriceUsd: priceUsd,
+            pairAddress: live.pairAddress,
+          });
+          geckoCache.set(cacheKey, geckoPeak);
+        }
+        if (geckoPeak && geckoPeak > peakMc) {
+          peakMc = geckoPeak;
+          geckoPeaks += 1;
+        }
+      }
     } else {
       skippedNoDex += 1;
       if (!shouldShowCallPublicly(entryMc, currentMc)) {
@@ -169,6 +209,8 @@ export async function reconcileCallerCallPrices(options?: {
       winEligibleSince: row.win_eligible_since ? new Date(row.win_eligible_since) : null,
       isWin: row.is_win,
       isRug,
+      calledAt,
+      minutesSinceCall: minutesSince,
       now,
     });
 
@@ -210,7 +252,7 @@ export async function reconcileCallerCallPrices(options?: {
   }
   if (touchedCallers.size) await refreshAllCallerRanksDb();
 
-  return { updated, skippedNoDex, errors, hidden };
+  return { updated, skippedNoDex, errors, hidden, geckoPeaks };
 }
 
 export async function updateTrackingCallerCalls(): Promise<{ updated: number; errors: number }> {

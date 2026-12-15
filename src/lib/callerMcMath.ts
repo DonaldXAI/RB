@@ -13,29 +13,25 @@ type PriceChange = { m5?: number; h1?: number; h6?: number; h24?: number };
 
 /**
  * Dex only exposes % change windows, not true ATH. Estimate a conservative recent peak
- * for ego-bait / leaderboard when we lack stored history.
+ * for public stats when we lack stored history.
  */
 export function estimatePeakMcFromDexWindows(
   currentMc: number,
-  calledAt: Date,
+  _calledAt: Date,
   priceChange: PriceChange | undefined,
 ): number {
   if (!(currentMc > 0) || !priceChange) return currentMc;
-  const hoursSince = (Date.now() - calledAt.getTime()) / 3_600_000;
-  let pct = 0;
-  if (hoursSince <= 1 && typeof priceChange.h1 === "number") pct = Math.max(pct, priceChange.h1);
-  if (hoursSince <= 6 && typeof priceChange.h6 === "number") pct = Math.max(pct, priceChange.h6);
-  if (hoursSince <= 24 && typeof priceChange.h24 === "number") pct = Math.max(pct, priceChange.h24);
-  if (hoursSince > 24 && typeof priceChange.h24 === "number") pct = priceChange.h24;
 
-  if (pct > 0) {
-    return currentMc * (1 + pct / 100);
+  const candidates = [currentMc];
+  for (const pct of [priceChange.m5, priceChange.h1, priceChange.h6, priceChange.h24]) {
+    if (typeof pct !== "number" || !Number.isFinite(pct) || pct === 0) continue;
+    if (pct > 0) {
+      candidates.push(currentMc * (1 + pct / 100));
+    } else {
+      candidates.push(currentMc / (1 + pct / 100));
+    }
   }
-  if (pct < -5) {
-    const prior = currentMc / (1 + pct / 100);
-    return Math.max(currentMc, prior);
-  }
-  return currentMc;
+  return Math.max(...candidates);
 }
 
 export function mergeMcTracking(input: {

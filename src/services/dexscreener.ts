@@ -5,6 +5,7 @@ export type DexScreenerTokenSnapshot = {
   symbol: string | null;
   name: string | null;
   marketCapUsd: number;
+  priceUsd: number | null;
   liquidityUsd: number | null;
   pairAddress: string | null;
   pairCreatedAt: number | null;
@@ -19,6 +20,7 @@ type DexPair = {
   pairAddress?: string;
   marketCap?: number;
   fdv?: number;
+  priceUsd?: string | number;
   liquidity?: { usd?: number };
   pairCreatedAt?: number;
   priceChange?: { m5?: number; h1?: number; h6?: number; h24?: number };
@@ -42,6 +44,13 @@ function pickMarketCapUsd(pair: DexPair | undefined): number | null {
 function pickLiquidityUsd(pair: DexPair | undefined): number | null {
   const v = pair?.liquidity?.usd;
   if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+  return null;
+}
+
+function pickPriceUsd(pair: DexPair | undefined): number | null {
+  const raw = pair?.priceUsd;
+  const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number.parseFloat(raw) : NaN;
+  if (Number.isFinite(n) && n > 0) return n;
   return null;
 }
 
@@ -83,6 +92,7 @@ function mapPair(ca: string, pair: DexPair | undefined): DexScreenerTokenSnapsho
     symbol: meta.symbol,
     name: meta.name,
     marketCapUsd,
+    priceUsd: pickPriceUsd(pair),
     liquidityUsd: pickLiquidityUsd(pair),
     pairAddress: pair.pairAddress ?? null,
     pairCreatedAt: pair.pairCreatedAt ?? null,
