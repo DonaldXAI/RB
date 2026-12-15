@@ -56,3 +56,12 @@ Mounted under `/api/admin/callers` after `requireAdmin`.
 Reject: optional bond forfeit (50% revenue / 50% return) when `RHIVE_CALLER_BOND_ESCROW_SIGNER` is set.
 
 Cron: caller price tracking runs with maintenance (see `callerPriceCron`).
+
+## Launch seed (pre-populate leaderboard)
+
+1. Put `callers.csv` + `calls_entries_only.csv` in `data/callers-launch/` (gitignored).
+2. `npm run import:callers-launch` — writes `sql/callers_launch_seed.sql` (DexScreener entry MC + quality flags).
+3. Run that SQL **once** in Supabase SQL Editor (`CALLERS_SHOW_DEMO=false` on Render).
+4. Verify: `GET /api/callers/leaderboard` and `/feed`.
+
+Rows use `is_demo = false`, `moderation_status = published`, `bond_status = returned` (no on-chain bond). Re-running SQL skips duplicate `post_url`. Render cron updates MC / wins for `tracking` rows.

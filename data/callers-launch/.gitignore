@@ -1,0 +1,2 @@
+# Launch KOL CSVs — keep local; do not commit to git
+*.csv
