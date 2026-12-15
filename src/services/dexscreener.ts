@@ -62,7 +62,12 @@ export function bestSolanaPairForMint(pairs: DexPair[] | undefined, tokenCa: str
   const list = sol.length ? sol : pairs;
   const matching = list.filter((p) => p.baseToken?.address === ca || p.quoteToken?.address === ca);
   if (!matching.length) return undefined;
-  return matching.sort((a, b) => (pickLiquidityUsd(b) ?? 0) - (pickLiquidityUsd(a) ?? 0))[0];
+  return matching.sort((a, b) => {
+    const mcA = pickMarketCapUsd(a) ?? 0;
+    const mcB = pickMarketCapUsd(b) ?? 0;
+    if (mcB !== mcA) return mcB - mcA;
+    return (pickLiquidityUsd(b) ?? 0) - (pickLiquidityUsd(a) ?? 0);
+  })[0];
 }
 
 function mapPair(ca: string, pair: DexPair | undefined): DexScreenerTokenSnapshot | null {
