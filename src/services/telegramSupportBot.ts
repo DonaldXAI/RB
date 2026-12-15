@@ -141,7 +141,57 @@ async function notifyAdminTicket(input: {
     "",
     `<i>Reply to user (they only see “RaidHive Support”):</i>`,
     `<code>/reply ${shortId} your message</code>`,
+    `<i>Close when resolved:</i> <code>/close ${shortId}</code>`,
   );
+  await sendTelegramChatMessage(adminChat, lines.join("\n"));
+}
+
+type OpenTicketRow = {
+  id: string;
+  category: string;
+};
+
+async function loadOpenTicketForChat(telegramChatId: string): Promise<OpenTicketRow | null> {
+  const row = await supabase
+    .from("support_tickets")
+    .select("id, category")
+    .eq("telegram_chat_id", telegramChatId)
+    .eq("status", "open")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (row.error) {
+    const msg = row.error.message.toLowerCase();
+    if (msg.includes("support_tickets") && msg.includes("does not exist")) return null;
+    throwDb(row.error, "load open support ticket");
+  }
+  if (!row.data?.id) return null;
+  return row.data as OpenTicketRow;
+}
+
+async function notifyAdminFollowUp(input: {
+  ticketId: string;
+  categoryLabel: string;
+  body: string;
+  telegramUserId: number;
+  telegramUsername: string | null;
+}): Promise<void> {
+  const adminChat = config.ADMIN_TELEGRAM_CHAT_ID?.trim();
+  if (!adminChat) {
+    console.warn("[telegram-support] ADMIN_TELEGRAM_CHAT_ID unset; follow-up logged only", input.ticketId);
+    return;
+  }
+  const shortId = input.ticketId.slice(0, 8);
+  const lines = [
+    `<b>Follow-up #${escapeHtml(shortId)}</b>`,
+    `<b>Category:</b> ${escapeHtml(input.categoryLabel)}`,
+    `<b>Telegram:</b> ${input.telegramUsername ? `@${escapeHtml(input.telegramUsername)}` : "—"} (${input.telegramUserId})`,
+    "",
+    escapeHtml(input.body.slice(0, 3500)),
+    "",
+    `<i>Reply:</i> <code>/reply ${shortId} your message</code>`,
+    `<i>Close thread:</i> <code>/close ${shortId}</code>`,
+  ];
   await sendTelegramChatMessage(adminChat, lines.join("\n"));
 }
 
@@ -208,6 +258,24 @@ async function onCategoryPicked(chatId: number, categoryId: SupportCategoryId, e
   await sendTelegramChatMessage(chatId, text, { replyMarkup });
 }
 
+async function findTicketByIdPrefix(prefix: string): Promise<{
+  id: string;
+  telegram_chat_id: string;
+  status: string;
+} | null> {
+  const recent = await supabase
+    .from("support_tickets")
+    .select("id, telegram_chat_id, status")
+    .order("created_at", { ascending: false })
+    .limit(80);
+  if (recent.error) {
+    const msg = recent.error.message.toLowerCase();
+    if (msg.includes("support_tickets") && msg.includes("does not exist")) return null;
+    throwDb(recent.error, "load tickets for admin");
+  }
+  return (recent.data ?? []).find((row) => String(row.id).toLowerCase().startsWith(prefix.toLowerCase())) ?? null;
+}
+
 async function handleAdminSupportReply(chatId: number, text: string): Promise<boolean> {
   if (!isAdminTelegramChat(chatId)) return false;
 
@@ -221,8 +289,32 @@ async function handleAdminSupportReply(chatId: number, text: string): Promise<bo
         "",
         "Format:",
         "<code>/reply TICKETID message</code>",
+        "<code>/close TICKETID</code> — end thread; user must /start for a new topic",
         "",
         "TICKETID = first 8 characters from the ticket notification.",
+      ].join("\n"),
+    );
+    return true;
+  }
+
+  const closeMatch = trimmed.match(/^\/close\s+([0-9a-fA-F]{8})\s*$/);
+  if (closeMatch) {
+    const prefix = closeMatch[1].toLowerCase();
+    const ticket = await findTicketByIdPrefix(prefix);
+    if (!ticket) {
+      await sendTelegramChatMessage(chatId, `No ticket found starting with <code>${escapeHtml(prefix)}</code>.`);
+      return true;
+    }
+    const updated = await supabase.from("support_tickets").update({ status: "closed" }).eq("id", ticket.id);
+    if (updated.error) throwDb(updated.error, "close support ticket");
+    await sendTelegramChatMessage(chatId, `Closed ticket <code>#${escapeHtml(prefix)}</code>.`);
+    const userChatId = ticket.telegram_chat_id as string;
+    await sendTelegramChatMessage(
+      userChatId,
+      [
+        "<b>RaidHive Support</b>",
+        "",
+        "This conversation is closed. If you need more help, send /start to open a new topic.",
       ].join("\n"),
     );
     return true;
@@ -238,21 +330,7 @@ async function handleAdminSupportReply(chatId: number, text: string): Promise<bo
     return true;
   }
 
-  const recent = await supabase
-    .from("support_tickets")
-    .select("id, telegram_chat_id, status")
-    .order("created_at", { ascending: false })
-    .limit(80);
-  if (recent.error) {
-    const msg = recent.error.message.toLowerCase();
-    if (msg.includes("support_tickets") && msg.includes("does not exist")) {
-      await sendTelegramChatMessage(chatId, "support_tickets table missing — run sql/telegram_support_bot.sql");
-      return true;
-    }
-    throwDb(recent.error, "load tickets for admin reply");
-  }
-
-  const ticket = (recent.data ?? []).find((row) => String(row.id).toLowerCase().startsWith(prefix));
+  const ticket = await findTicketByIdPrefix(prefix);
   if (!ticket) {
     await sendTelegramChatMessage(chatId, `No ticket found starting with <code>${escapeHtml(prefix)}</code>.`);
     return true;
@@ -284,9 +362,33 @@ async function onTextMessage(chatId: number, from: TelegramUser, text: string): 
 
   const pending = await loadSession(String(chatId));
   if (!pending) {
+    const openTicket = await loadOpenTicketForChat(String(chatId));
+    if (openTicket) {
+      if (trimmed.length < MIN_BODY_LEN) {
+        await sendTelegramChatMessage(
+          chatId,
+          `Please send a bit more detail (at least ${MIN_BODY_LEN} characters), or send /start for a new topic.`,
+        );
+        return;
+      }
+      const cat = supportCategoryById(openTicket.category);
+      await notifyAdminFollowUp({
+        ticketId: openTicket.id,
+        categoryLabel: cat?.label ?? openTicket.category,
+        body: trimmed,
+        telegramUserId: from.id,
+        telegramUsername: from.username?.trim() || null,
+      });
+      await sendTelegramChatMessage(
+        chatId,
+        `Message sent for ticket <b>#${escapeHtml(openTicket.id.slice(0, 8))}</b>. We’ll reply here.`,
+      );
+      return;
+    }
+
     await sendTelegramChatMessage(
       chatId,
-      "Choose a support topic from the menu first.",
+      "Choose a support topic below, or send /start to see the menu.",
       { replyMarkup: supportCategoryKeyboard() },
     );
     return;
@@ -330,9 +432,10 @@ async function onTextMessage(chatId: number, from: TelegramUser, text: string): 
     chatId,
     [
       `Thanks — ticket <b>#${escapeHtml(ticketId.slice(0, 8))}</b> is open.`,
-      "We’ll follow up here in Telegram when we can.",
+      "We’ll reply here in Telegram.",
       "",
-      "Send /start to open another topic.",
+      "You can keep replying in this chat until the issue is resolved.",
+      "Send /start anytime to open a <b>new</b> topic.",
     ].join("\n"),
   );
 }

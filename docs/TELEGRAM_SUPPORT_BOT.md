@@ -65,4 +65,14 @@ From the **admin chat** (`ADMIN_TELEGRAM_CHAT_ID`), reply:
 /reply abc12345 Your message to the user here
 ```
 
-`abc12345` = first 8 chars of the ticket id in the notification. Help: `/supporthelp`
+`abc12345` = first 8 chars of the ticket id in the notification.
+
+While the ticket is **open**, the user can reply in the same bot chat (no category menu) — you get a **Follow-up** notification and use `/reply` again.
+
+Close the thread when done:
+
+```text
+/close abc12345
+```
+
+Help: `/supporthelp`
