@@ -17,6 +17,8 @@ type DexToken = { address?: string; symbol?: string; name?: string };
 
 type DexPair = {
   chainId?: string;
+  dexId?: string;
+  labels?: string[];
   pairAddress?: string;
   marketCap?: number;
   fdv?: number;
@@ -28,6 +30,13 @@ type DexPair = {
   quoteToken?: DexToken;
 };
 
+/** Bonding-curve / pump.fun style pairs — not used for caller MC (use graduated AMM only). */
+export function isPumpStylePair(pair: DexPair): boolean {
+  const dex = (pair.dexId ?? "").toLowerCase();
+  if (dex.includes("pump")) return true;
+  return (pair.labels ?? []).some((l) => /pump|launchlab|bonding/i.test(l));
+}
+
 const BASE58_CA = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export function isValidSolanaMint(ca: string): boolean {
@@ -38,8 +47,6 @@ function pickMarketCapUsd(pair: DexPair | undefined): number | null {
   if (!pair) return null;
   const mc = pair.marketCap;
   if (typeof mc === "number" && Number.isFinite(mc) && mc > 0) return mc;
-  const fdv = pair.fdv;
-  if (typeof fdv === "number" && Number.isFinite(fdv) && fdv > 0) return fdv;
   return null;
 }
 
@@ -77,9 +84,9 @@ export function bestSolanaPairForMint(pairs: DexPair[] | undefined, tokenCa: str
   const sol = pairs.filter((p) => p.chainId === "solana" || !p.chainId);
   const list = sol.length ? sol : pairs;
   const minPoolLiq = config.CALLER_MIN_POOL_LIQUIDITY_USD;
-  const basePairs = list.filter(
-    (p) => p.baseToken?.address === ca && (pickLiquidityUsd(p) ?? 0) >= minPoolLiq,
-  );
+  const basePairs = list
+    .filter((p) => p.baseToken?.address === ca && (pickLiquidityUsd(p) ?? 0) >= minPoolLiq)
+    .filter((p) => !isPumpStylePair(p));
   if (!basePairs.length) return undefined;
   return basePairs.sort((a, b) => {
     const liqA = pickLiquidityUsd(a) ?? 0;

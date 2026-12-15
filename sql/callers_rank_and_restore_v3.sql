@@ -79,7 +79,7 @@ security definer
 set search_path = public
 as $$
 begin
-  update public.caller_stats set rank = null;
+  update public.caller_stats set rank = null where rank is not null;
 
   with ranked as (
     select cs.caller_id,
@@ -88,7 +88,7 @@ begin
     join public.callers c on c.id = cs.caller_id
     where c.is_demo = false
       and c.is_hidden = false
-      and cs.quality_calls >= 5
+      and cs.quality_calls >= 3
   )
   update public.caller_stats cs
      set rank = ranked.rnk

@@ -206,5 +206,3 @@ export function callNeedsGeckoPeakBackfill(input: {
   const ageMin = (Date.now() - input.calledAt.getTime()) / 60_000;
   return ageMin >= 15;
 }
-
-export const RECALC_SYMBOLS = new Set(["LAURA", "BEAT", "LUCI", "NOVA"]);

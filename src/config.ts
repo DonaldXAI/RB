@@ -71,7 +71,7 @@ const EnvSchema = z.object({
   CALLERS_SHOW_DEMO: z.string().optional(),
   CALLER_WIN_SUSTAIN_MINUTES: z.coerce.number().int().positive().default(5),
   /** Leaderboard rank requires at least this many quality_passed published calls. */
-  CALLER_MIN_QUALITY_CALLS_FOR_RANK: z.coerce.number().int().positive().default(5),
+  CALLER_MIN_QUALITY_CALLS_FOR_RANK: z.coerce.number().int().positive().default(3),
   MIN_DAYS_VERIFIED_BEFORE_PAYOUT: z.coerce.number().int().min(0).max(30).default(1),
   ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY: z.coerce.number().int().positive().max(20).default(5),
   /** Pools at or above this USDC need admin compliance approval before deposit. */

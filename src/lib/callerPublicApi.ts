@@ -56,6 +56,7 @@ export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string
 export function isPublicCallerCallRow(row: Record<string, unknown>): boolean {
   if (row.moderation_status !== "published") return false;
   if (row.is_demo === true) return false;
+  if (row.tracking_status === "untracked") return false;
   return true;
 }
 

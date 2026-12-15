@@ -6,7 +6,11 @@ import {
 import { evaluateDexQuality } from "./dexscreener.js";
 import { fetchCallerTokenPricesBatch } from "./callerPriceTracker.js";
 import {
-  RECALC_SYMBOLS,
+  FORCE_REPRICE_SYMBOLS,
+  entryLooksUnpriced,
+  peakLooksFake,
+} from "../lib/callerUntracked.js";
+import {
   callNeedsGeckoPeakBackfill,
   estimateMcBoundsFromGecko,
   type GeckoMcBounds,
@@ -48,9 +52,6 @@ export function evaluateCallerRug(input: {
   if (!(entry > 0)) return false;
   const current = input.currentMc;
   const liq = input.liquidityUsd ?? 0;
-  if (input.hasDexData && liq < config.CALLER_MIN_POOL_LIQUIDITY_USD) {
-    return false;
-  }
   if (current > 0 && current <= entry * 0.3) return true;
   if (input.hasDexData && liq < 2_000 && input.minutesSinceCall > 60 && current < entry * 0.5) {
     return true;
@@ -103,19 +104,39 @@ function recomputeWinState(input: {
   return { winEligibleSince, isWin };
 }
 
-function shouldReestablishMc(row: CallRow, livePair: string | null, repairPoolMc: boolean): boolean {
+function shouldReestablishMc(
+  row: CallRow,
+  livePair: string | null,
+  repairPoolMc: boolean,
+  entryMc: number,
+  peakMc: number,
+): boolean {
   if (repairPoolMc) return true;
   const sym = (row.token_symbol ?? "").toUpperCase();
-  if (RECALC_SYMBOLS.has(sym)) return true;
+  if (FORCE_REPRICE_SYMBOLS.has(sym)) return true;
+  if (entryLooksUnpriced(entryMc)) return true;
+  if (peakLooksFake(entryMc, peakMc)) return true;
   if (!row.pair_address && livePair) return true;
   if (livePair && row.pair_address && livePair !== row.pair_address) return true;
   return false;
 }
 
+function clampPeakToCap(entryMc: number, peakMc: number): number {
+  if (!(entryMc > 0)) return peakMc;
+  return Math.min(peakMc, entryMc * config.CALLER_MAX_PEAK_MULTIPLE);
+}
+
 export async function reconcileCallerCallPrices(options?: {
   maxAgeDays?: number;
   repairPoolMc?: boolean;
-}): Promise<{ updated: number; skippedNoDex: number; errors: number; restored: number; geckoPeaks: number }> {
+}): Promise<{
+  updated: number;
+  skippedNoDex: number;
+  errors: number;
+  restored: number;
+  geckoPeaks: number;
+  markedUntracked: number;
+}> {
   const maxAgeDays = options?.maxAgeDays ?? 365;
   const repairPoolMc = options?.repairPoolMc === true;
   const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1000).toISOString();
@@ -134,7 +155,9 @@ export async function reconcileCallerCallPrices(options?: {
   if (rows.error) throwDb(rows.error, "load calls for price reconcile");
 
   const list = (rows.data ?? []) as CallRow[];
-  if (!list.length) return { updated: 0, skippedNoDex: 0, errors: 0, restored: 0, geckoPeaks: 0 };
+  if (!list.length) {
+    return { updated: 0, skippedNoDex: 0, errors: 0, restored: 0, geckoPeaks: 0, markedUntracked: 0 };
+  }
 
   const uniqueCas = [...new Set(list.map((r) => r.token_ca.trim()))];
   const prices = await fetchCallerTokenPricesBatch(uniqueCas);
@@ -144,6 +167,7 @@ export async function reconcileCallerCallPrices(options?: {
   let errors = 0;
   let restored = 0;
   let geckoPeaks = 0;
+  let markedUntracked = 0;
   const geckoBoundsCache = new Map<string, GeckoMcBounds>();
 
   for (const row of list) {
@@ -170,11 +194,14 @@ export async function reconcileCallerCallPrices(options?: {
     let chartSustained2x = false;
     let chartWinSinceIso: string | null = null;
 
+    let trackingStatus: "tracking" | "completed" | "untracked" =
+      ageDays >= 7 ? "completed" : "tracking";
+
     if (live && live.tokenCa === ca) {
       currentMc = live.marketCapUsd;
       const priceUsd = live.priceUsd ?? 0;
 
-      const reestablish = shouldReestablishMc(row, live.pairAddress, repairPoolMc);
+      const reestablish = shouldReestablishMc(row, live.pairAddress, repairPoolMc, entryMc, peakMc);
       const useChart =
         priceUsd > 0 &&
         (reestablish || callNeedsGeckoPeakBackfill({ entryMc, peakMc, currentMc, calledAt }));
@@ -182,6 +209,8 @@ export async function reconcileCallerCallPrices(options?: {
       if (reestablish) {
         priorWin = false;
         priorWinEligible = null;
+        entryMc = currentMc;
+        peakMc = currentMc;
       }
 
       if (useChart) {
@@ -198,13 +227,13 @@ export async function reconcileCallerCallPrices(options?: {
           geckoBoundsCache.set(boundsKey, bounds);
         }
         if (bounds.entryMc && bounds.entryMc > 0) entryMc = bounds.entryMc;
-        if (bounds.peakMc && bounds.peakMc > peakMc) {
-          peakMc = bounds.peakMc;
+        if (bounds.peakMc && bounds.peakMc > 0) {
+          peakMc = Math.max(currentMc, bounds.peakMc);
           geckoPeaks += 1;
         }
         chartSustained2x = bounds.sustained2xWin;
         chartWinSinceIso = bounds.winEligibleSinceIso;
-      } else {
+      } else if (!reestablish) {
         const merged = mergeMcTracking({
           storedEntry: entryMc,
           storedPeak: peakMc,
@@ -218,15 +247,34 @@ export async function reconcileCallerCallPrices(options?: {
         currentMc = merged.currentMc;
       }
 
-      peakMc = Math.max(peakMc, currentMc, entryMc);
+      peakMc = clampPeakToCap(entryMc, Math.max(peakMc, currentMc, entryMc));
 
       const quality = evaluateDexQuality(live);
       isHighRisk = quality.isHighRisk;
       qualityPassed = quality.qualityPassed;
       if (live.symbol) tokenSymbol = live.symbol;
       if (live.name) tokenName = live.name;
+
+      if (entryLooksUnpriced(entryMc) || peakLooksFake(entryMc, peakMc)) {
+        trackingStatus = "untracked";
+        qualityPassed = false;
+        priorWin = false;
+        priorWinEligible = null;
+        chartSustained2x = false;
+        chartWinSinceIso = null;
+      }
     } else {
       skippedNoDex += 1;
+      trackingStatus = "untracked";
+      qualityPassed = false;
+      priorWin = false;
+      priorWinEligible = null;
+      chartSustained2x = false;
+      chartWinSinceIso = null;
+    }
+
+    if (trackingStatus === "untracked") {
+      markedUntracked += 1;
     }
 
     const isRug = evaluateCallerRug({
@@ -257,8 +305,6 @@ export async function reconcileCallerCallPrices(options?: {
       finalWin = isRug ? false : win.isWin;
       winEligibleSince = isRug ? null : win.winEligibleSince;
     }
-
-    const trackingStatus = ageDays >= 7 ? "completed" : "tracking";
 
     const patchBody: Record<string, unknown> = {
       entry_mc: entryMc,
@@ -294,7 +340,7 @@ export async function reconcileCallerCallPrices(options?: {
   }
   if (touchedCallers.size) await refreshAllCallerRanksDb();
 
-  return { updated, skippedNoDex, errors, restored, geckoPeaks };
+  return { updated, skippedNoDex, errors, restored, geckoPeaks, markedUntracked };
 }
 
 export async function updateTrackingCallerCalls(): Promise<{ updated: number; errors: number }> {
