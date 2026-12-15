@@ -7,7 +7,7 @@ Module requires `RHIVE_MINT_ADDRESS` + `RHIVE_CALLER_BOND_ESCROW_WALLET` (see `G
 | Method | Path | Auth | Notes |
 |--------|------|------|--------|
 | GET | `/config` | — | Mint, bond escrow, delays, Jupiter URL |
-| GET | `/leaderboard` | Optional Bearer | `period`, `verified`, `rhiveVerified`, `platform`, `q` |
+| GET | `/leaderboard` | Optional Bearer | `period` (`30m`, `1h`, `4h`, `12h`, `24h`, `7d`, `30d`, `all`), `verified`, `rhiveVerified`, `platform`, `q` |
 | GET | `/feed` | Optional Bearer | `verified`, `rhiveVerified`, `confluence` (Alpha Pro only) |
 | GET | `/by-handle/:handle` | Optional Bearer | Caller profile + published calls |
 

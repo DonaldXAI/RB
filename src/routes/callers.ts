@@ -11,6 +11,12 @@ import { config, HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { normalizeCallerHandle, ingestCallerCall } from "../services/callerIngest.js";
 import { resolveRhiveTierForWallet } from "../services/rhiveBalance.js";
 import { notifyCallerAdmin } from "../services/callerAdminNotify.js";
+import { loadCallerLeaderboardEntries } from "../services/callerLeaderboard.js";
+import {
+  LEADERBOARD_PERIODS,
+  leaderboardPeriodMeta,
+  parseLeaderboardPeriod,
+} from "../lib/callerLeaderboardPeriod.js";
 
 const router = Router();
 
@@ -32,6 +38,7 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
     rhiveJupiterUrl: mint ? `https://jup.ag/swap/USDC-${mint}` : null,
     winMultipleThreshold: 2,
     winSustainMinutes: config.CALLER_WIN_SUSTAIN_MINUTES,
+    leaderboardPeriods: LEADERBOARD_PERIODS,
     disclaimer:
       "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Calls are community-submitted; MC via DexScreener.",
   });
@@ -58,40 +65,38 @@ router.get("/access", requireUser, async (req, res, next) => {
   }
 });
 
-router.get("/leaderboard", attachOptionalUser, callersReadLimiter, publicCacheSeconds(45), async (req, res, next) => {
+router.get("/leaderboard", attachOptionalUser, callersReadLimiter, async (req, res, next) => {
   try {
     assertCallersModule();
     const alphaPro = req.user ? (await callerAlphaForRequest(req.user.id)).alphaPro : false;
 
-    const period = typeof req.query.period === "string" ? req.query.period : "all";
+    const period = parseLeaderboardPeriod(typeof req.query.period === "string" ? req.query.period : undefined);
+    const periodMeta = leaderboardPeriodMeta(period);
+    res.setHeader(
+      "Cache-Control",
+      `public, max-age=${periodMeta.cacheSeconds}, stale-while-revalidate=${periodMeta.cacheSeconds * 2}`,
+    );
+
     const verifiedOnly = req.query.verified === "true";
     const rhiveOnly = req.query.rhiveVerified === "true";
-    const platform = typeof req.query.platform === "string" ? req.query.platform : undefined;
+    const platformRaw = typeof req.query.platform === "string" ? req.query.platform : undefined;
+    const platform = platformRaw === "x" || platformRaw === "telegram" ? platformRaw : undefined;
     const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
 
-    const row = await supabase
-      .from("caller_stats")
-      .select("*, callers!inner(*)")
-      .order("rank", { ascending: true, nullsFirst: false })
-      .limit(150);
-    if (row.error) throwDb(row.error, "load caller leaderboard");
+    const entries = await loadCallerLeaderboardEntries(period, {
+      verifiedOnly,
+      rhiveOnly,
+      platform,
+      q,
+    });
 
-    let entries = (row.data ?? [])
-      .map((r) => {
-        const caller = r.callers as Record<string, unknown>;
-        if (!includeDemoRows() && caller.is_demo === true) return null;
-        if (caller.is_hidden === true) return null;
-        return mapCallerRow(caller, r as Record<string, unknown>);
-      })
-      .filter(Boolean) as ReturnType<typeof mapCallerRow>[];
-
-    if (verifiedOnly) entries = entries.filter((e) => e.identityVerified);
-    if (rhiveOnly) entries = entries.filter((e) => e.rhiveVerified);
-    if (platform === "x" || platform === "telegram") entries = entries.filter((e) => e.platform === platform);
-    if (q) entries = entries.filter((e) => e.handle.includes(q) || e.displayName.toLowerCase().includes(q));
-    entries = entries.slice(0, 100);
-
-    res.json({ ok: true, period, alphaPro, entries });
+    res.json({
+      ok: true,
+      period,
+      periodLabel: periodMeta.label,
+      alphaPro,
+      entries,
+    });
   } catch (error) {
     next(error);
   }

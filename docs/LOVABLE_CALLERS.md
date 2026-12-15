@@ -41,7 +41,9 @@ CTA: `jupiterSwapUrl` from config — *Hold 250K $RHIVE for Real-Time Alerts*
 
 ### Leaderboard
 
-`GET /api/callers/leaderboard?period=all|7d|24h&verified=true&platform=x|telegram&q=`
+`GET /api/callers/leaderboard?period=30m|1h|4h|12h|24h|7d|30d|all&verified=true&platform=x|telegram&q=`
+
+Period list + labels: `GET /api/callers/config` → `leaderboardPeriods[]` (`id`, `label`, `cacheSeconds`). Stats for windows shorter than `all` are recomputed from published calls in that window (rank resets per period).
 
 Columns: Rank, Caller (avatar, handle, platform icon, verified badge), Alpha Score pill, Calls, Win Rate, Avg Peak, Rug Rate, actions (drawer + share).
 
