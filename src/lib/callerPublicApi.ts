@@ -1,5 +1,6 @@
 import { config } from "../config.js";
 import { resolveCallerAvatarUrl } from "./callerAvatar.js";
+import { shouldShowCallPublicly } from "./callerMcMath.js";
 
 export function includeDemoRows(): boolean {
   return config.CALLERS_SHOW_DEMO === true;
@@ -48,6 +49,14 @@ export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string
         })()
       : null,
   };
+}
+
+export function isPublicCallerCallRow(row: Record<string, unknown>): boolean {
+  if (row.moderation_status !== "published") return false;
+  if (row.is_demo === true) return false;
+  const entryMc = Number(row.entry_mc);
+  const currentMc = Number(row.current_mc);
+  return shouldShowCallPublicly(entryMc, currentMc);
 }
 
 export function mapCallRow(

@@ -1,4 +1,9 @@
 import { config, supabase, throwDb } from "../config.js";
+import {
+  isPlaceholderEntryMc,
+  mergeMcTracking,
+  shouldShowCallPublicly,
+} from "../lib/callerMcMath.js";
 import { evaluateDexQuality, fetchDexScreenerTokensBatch } from "./dexscreener.js";
 import { refreshAllCallerRanksDb, refreshCallerStatsDb } from "./callerAnalytics.js";
 
@@ -21,10 +26,7 @@ type CallRow = {
   bond_tx_signature: string | null;
 };
 
-/** Seed SQL used tiny placeholder MC (e.g. $1). */
-export function isPlaceholderEntryMc(entryMc: number): boolean {
-  return entryMc > 0 && entryMc < 5_000;
-}
+export { isPlaceholderEntryMc } from "../lib/callerMcMath.js";
 
 export function evaluateCallerRug(input: {
   entryMc: number;
@@ -65,9 +67,6 @@ function recomputeWinState(input: {
   } else {
     winEligibleSince = null;
   }
-  if (input.isWin && input.isRug) {
-    return { winEligibleSince: null, isWin: false };
-  }
   if (input.isWin) {
     return { winEligibleSince: input.winEligibleSince, isWin: true };
   }
@@ -78,17 +77,10 @@ function recomputeWinState(input: {
   return { winEligibleSince, isWin };
 }
 
-function resetMcFromLive(liveMc: number): { entryMc: number; peakMc: number; currentMc: number } {
-  return { entryMc: liveMc, peakMc: liveMc, currentMc: liveMc };
-}
-
 export async function reconcileCallerCallPrices(options?: {
   maxAgeDays?: number;
-  /** Reset corrupted placeholder / cross-token MC rows from live Dex for this CA. */
-  forceResetPlaceholderMc?: boolean;
-}): Promise<{ updated: number; skippedNoDex: number; errors: number }> {
+}): Promise<{ updated: number; skippedNoDex: number; errors: number; hidden: number }> {
   const maxAgeDays = options?.maxAgeDays ?? 90;
-  const forceReset = options?.forceResetPlaceholderMc !== false;
   const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1000).toISOString();
   const now = new Date();
 
@@ -103,13 +95,15 @@ export async function reconcileCallerCallPrices(options?: {
   if (rows.error) throwDb(rows.error, "load calls for price reconcile");
 
   const list = (rows.data ?? []) as CallRow[];
-  if (!list.length) return { updated: 0, skippedNoDex: 0, errors: 0 };
+  if (!list.length) return { updated: 0, skippedNoDex: 0, errors: 0, hidden: 0 };
 
-  const prices = await fetchDexScreenerTokensBatch(list.map((r) => r.token_ca.trim()));
+  const uniqueCas = [...new Set(list.map((r) => r.token_ca.trim()))];
+  const prices = await fetchDexScreenerTokensBatch(uniqueCas);
   const touchedCallers = new Set<string>();
   let updated = 0;
   let skippedNoDex = 0;
   let errors = 0;
+  let hidden = 0;
 
   for (const row of list) {
     const ca = row.token_ca.trim();
@@ -117,7 +111,6 @@ export async function reconcileCallerCallPrices(options?: {
     const calledAt = new Date(row.called_at);
     const minutesSince = (now.getTime() - calledAt.getTime()) / 60_000;
     const ageDays = minutesSince / (24 * 60);
-    const launchSeed = typeof row.bond_tx_signature === "string" && row.bond_tx_signature.startsWith("launchseed");
 
     let entryMc = Number(row.entry_mc);
     let peakMc = Number(row.peak_mc);
@@ -126,19 +119,21 @@ export async function reconcileCallerCallPrices(options?: {
     let qualityPassed = row.quality_passed;
     let tokenSymbol = row.token_symbol;
     let tokenName = row.token_name;
+    let moderationStatus = "published";
 
     if (live && live.tokenCa === ca) {
-      const placeholder = forceReset && (isPlaceholderEntryMc(entryMc) || (launchSeed && entryMc < peakMc * 0.01));
-      if (placeholder) {
-        const reset = resetMcFromLive(live.marketCapUsd);
-        entryMc = reset.entryMc;
-        peakMc = reset.peakMc;
-        currentMc = reset.currentMc;
-      } else {
-        currentMc = live.marketCapUsd;
-        peakMc = Math.max(peakMc, currentMc);
-        if (entryMc <= 0) entryMc = currentMc;
-      }
+      const merged = mergeMcTracking({
+        storedEntry: entryMc,
+        storedPeak: peakMc,
+        liveCurrent: live.marketCapUsd,
+        calledAt,
+        priceChange: live.priceChange,
+        establishEntryFromLive: isPlaceholderEntryMc(entryMc),
+      });
+      entryMc = merged.entryMc;
+      peakMc = merged.peakMc;
+      currentMc = merged.currentMc;
+
       const quality = evaluateDexQuality(live);
       isHighRisk = quality.isHighRisk;
       qualityPassed = quality.qualityPassed;
@@ -146,15 +141,27 @@ export async function reconcileCallerCallPrices(options?: {
       if (live.name) tokenName = live.name;
     } else {
       skippedNoDex += 1;
+      if (!shouldShowCallPublicly(entryMc, currentMc)) {
+        moderationStatus = "rejected";
+        hidden += 1;
+      }
     }
 
-    const isRug = evaluateCallerRug({
-      entryMc,
-      currentMc,
-      liquidityUsd: live?.liquidityUsd ?? null,
-      minutesSinceCall: minutesSince,
-      hasDexData: Boolean(live),
-    });
+    if (moderationStatus === "published" && !shouldShowCallPublicly(entryMc, currentMc)) {
+      moderationStatus = "rejected";
+      hidden += 1;
+    }
+
+    const isRug =
+      moderationStatus === "published"
+        ? evaluateCallerRug({
+            entryMc,
+            currentMc,
+            liquidityUsd: live?.liquidityUsd ?? null,
+            minutesSinceCall: minutesSince,
+            hasDexData: Boolean(live),
+          })
+        : false;
 
     const win = recomputeWinState({
       entryMc,
@@ -165,8 +172,7 @@ export async function reconcileCallerCallPrices(options?: {
       now,
     });
 
-    let finalWin = win.isWin;
-    if (isRug) finalWin = false;
+    let finalWin = isRug ? false : win.isWin;
 
     const trackingStatus = ageDays >= 7 ? "completed" : "tracking";
 
@@ -182,6 +188,8 @@ export async function reconcileCallerCallPrices(options?: {
       tracking_status: trackingStatus,
       token_symbol: tokenSymbol,
       token_name: tokenName,
+      moderation_status: moderationStatus,
+      ...(moderationStatus === "rejected" ? { reject_reason: "untracked_dead" } : {}),
     };
     if (live) {
       patchBody.entry_liquidity_usd = live.liquidityUsd;
@@ -202,7 +210,7 @@ export async function reconcileCallerCallPrices(options?: {
   }
   if (touchedCallers.size) await refreshAllCallerRanksDb();
 
-  return { updated, skippedNoDex, errors };
+  return { updated, skippedNoDex, errors, hidden };
 }
 
 export async function updateTrackingCallerCalls(): Promise<{ updated: number; errors: number }> {

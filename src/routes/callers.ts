@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { CALLER_FEED_DELAY_MS, assertCallersModule, callerAlphaForRequest } from "../lib/callerAccess.js";
 import { callerAlphaProForProfile, normalizeXUsername, requireProfileWallet } from "../lib/callerAlpha.js";
-import { includeDemoRows, mapCallRow, mapCallerRow } from "../lib/callerPublicApi.js";
+import { includeDemoRows, isPublicCallerCallRow, mapCallRow, mapCallerRow } from "../lib/callerPublicApi.js";
 import { publicCacheSeconds } from "../middleware/publicCache.js";
 import { callersIngestLimiter, callersReadLimiter } from "../middleware/rateLimits.js";
 import { currentUser, requireUser } from "../middleware/auth.js";
@@ -41,6 +41,8 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
     leaderboardPeriods: LEADERBOARD_PERIODS,
     disclaimer:
       "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and on-chain market cap via DexScreener.",
+    trackingNote:
+      "Entry MC is set when RaidHive first indexes the call; peak updates from Dex (including recent window highs). Past pumps before tracking may be understated.",
   });
 });
 
@@ -123,7 +125,9 @@ router.get("/feed", attachOptionalUser, callersReadLimiter, publicCacheSeconds(2
       .limit(80);
     if (row.error) throwDb(row.error, "load caller feed");
 
-    let rows = demoCallerFilter(row.data ?? []).filter((r) => (r.callers as Record<string, unknown>).is_hidden !== true);
+    let rows = demoCallerFilter(row.data ?? [])
+      .filter((r) => (r.callers as Record<string, unknown>).is_hidden !== true)
+      .filter((r) => isPublicCallerCallRow(r as Record<string, unknown>));
     if (verifiedOnly) {
       rows = rows.filter((r) => (r.callers as Record<string, unknown>).is_identity_verified === true);
     }
@@ -195,9 +199,9 @@ router.get("/by-handle/:handle", attachOptionalUser, callersReadLimiter, publicC
       .limit(100);
     if (callsRow.error) throwDb(callsRow.error, "load caller calls");
 
-    const calls = demoCallerFilter(callsRow.data ?? []).map((c) =>
-      mapCallRow(c as Record<string, unknown>, { alphaPro, feedDelayMs: CALLER_FEED_DELAY_MS }),
-    );
+    const calls = demoCallerFilter(callsRow.data ?? [])
+      .filter((c) => isPublicCallerCallRow(c as Record<string, unknown>))
+      .map((c) => mapCallRow(c as Record<string, unknown>, { alphaPro, feedDelayMs: CALLER_FEED_DELAY_MS }));
 
     res.json({
       ok: true,

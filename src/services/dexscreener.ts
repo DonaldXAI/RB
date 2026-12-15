@@ -8,6 +8,7 @@ export type DexScreenerTokenSnapshot = {
   liquidityUsd: number | null;
   pairAddress: string | null;
   pairCreatedAt: number | null;
+  priceChange: { m5?: number; h1?: number; h6?: number; h24?: number };
   source: "dexscreener";
 };
 
@@ -20,6 +21,7 @@ type DexPair = {
   fdv?: number;
   liquidity?: { usd?: number };
   pairCreatedAt?: number;
+  priceChange?: { m5?: number; h1?: number; h6?: number; h24?: number };
   baseToken?: DexToken;
   quoteToken?: DexToken;
 };
@@ -84,6 +86,7 @@ function mapPair(ca: string, pair: DexPair | undefined): DexScreenerTokenSnapsho
     liquidityUsd: pickLiquidityUsd(pair),
     pairAddress: pair.pairAddress ?? null,
     pairCreatedAt: pair.pairCreatedAt ?? null,
+    priceChange: { ...pair.priceChange },
     source: "dexscreener",
   };
 }
@@ -123,7 +126,7 @@ export async function fetchDexScreenerToken(tokenCa: string): Promise<DexScreene
   return mapped;
 }
 
-const BATCH_CONCURRENCY = 8;
+const BATCH_CONCURRENCY = 5;
 
 async function mapPool<T, R>(items: T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
