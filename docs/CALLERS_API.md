@@ -66,7 +66,7 @@ Cron: caller price tracking runs with maintenance (see `callerPriceCron`).
 
 Rows use `is_demo = false`, `moderation_status = published`, `bond_status = returned` (no on-chain bond). Re-running SQL skips duplicate `post_url`. Render cron updates MC / wins for `tracking` rows.
 
-**Post-seed fix (once):** `sql/callers_launch_data_fixup.sql` (clear bios, UEI CA, TRANSLAN row, reopen tracking).  
+**Post-seed fix (once):** `sql/callers_launch_data_fixup.sql`, then after MC bugfix deploy: `sql/callers_launch_data_fixup_v2.sql` + reconcile.  
 **Stats fix (once):** `sql/callers_stats_refresh_v2.sql` (high-risk % on all published calls).  
 **Price reconcile:** cron every 5m (90-day window) or `POST /api/admin/callers/reconcile-prices` (SIWS) / `npm run reconcile:caller-prices` locally.
 

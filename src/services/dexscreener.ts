@@ -11,6 +11,8 @@ export type DexScreenerTokenSnapshot = {
   source: "dexscreener";
 };
 
+type DexToken = { address?: string; symbol?: string; name?: string };
+
 type DexPair = {
   chainId?: string;
   pairAddress?: string;
@@ -18,7 +20,8 @@ type DexPair = {
   fdv?: number;
   liquidity?: { usd?: number };
   pairCreatedAt?: number;
-  baseToken?: { address?: string; symbol?: string; name?: string };
+  baseToken?: DexToken;
+  quoteToken?: DexToken;
 };
 
 const BASE58_CA = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -40,26 +43,42 @@ function pickLiquidityUsd(pair: DexPair | undefined): number | null {
   return null;
 }
 
-function bestSolanaPair(pairs: DexPair[] | undefined, tokenCa: string): DexPair | undefined {
+function tokenMetaForMint(pair: DexPair, tokenCa: string): { symbol: string | null; name: string | null } {
+  const ca = tokenCa.trim();
+  if (pair.baseToken?.address === ca) {
+    return { symbol: pair.baseToken.symbol ?? null, name: pair.baseToken.name ?? null };
+  }
+  if (pair.quoteToken?.address === ca) {
+    return { symbol: pair.quoteToken.symbol ?? null, name: pair.quoteToken.name ?? null };
+  }
+  return { symbol: null, name: null };
+}
+
+/** Only pairs where `tokenCa` is base or quote — never another token's pool. */
+export function bestSolanaPairForMint(pairs: DexPair[] | undefined, tokenCa: string): DexPair | undefined {
   if (!pairs?.length) return undefined;
+  const ca = tokenCa.trim();
   const sol = pairs.filter((p) => p.chainId === "solana" || !p.chainId);
   const list = sol.length ? sol : pairs;
-  const exact = list.filter((p) => p.baseToken?.address === tokenCa);
-  const pool = exact.length ? exact : list;
-  return pool.sort((a, b) => (pickLiquidityUsd(b) ?? 0) - (pickLiquidityUsd(a) ?? 0))[0];
+  const matching = list.filter((p) => p.baseToken?.address === ca || p.quoteToken?.address === ca);
+  if (!matching.length) return undefined;
+  return matching.sort((a, b) => (pickLiquidityUsd(b) ?? 0) - (pickLiquidityUsd(a) ?? 0))[0];
 }
 
 function mapPair(ca: string, pair: DexPair | undefined): DexScreenerTokenSnapshot | null {
+  if (!pair) return null;
+  if (pair.baseToken?.address !== ca && pair.quoteToken?.address !== ca) return null;
   const marketCapUsd = pickMarketCapUsd(pair);
   if (marketCapUsd === null) return null;
+  const meta = tokenMetaForMint(pair, ca);
   return {
     tokenCa: ca,
-    symbol: pair?.baseToken?.symbol ?? null,
-    name: pair?.baseToken?.name ?? null,
+    symbol: meta.symbol,
+    name: meta.name,
     marketCapUsd,
     liquidityUsd: pickLiquidityUsd(pair),
-    pairAddress: pair?.pairAddress ?? null,
-    pairCreatedAt: pair?.pairCreatedAt ?? null,
+    pairAddress: pair.pairAddress ?? null,
+    pairCreatedAt: pair.pairCreatedAt ?? null,
     source: "dexscreener",
   };
 }
@@ -79,21 +98,43 @@ export function evaluateDexQuality(snapshot: DexScreenerTokenSnapshot): {
   return { qualityPassed, isHighRisk };
 }
 
+async function fetchPairsForMint(tokenCa: string): Promise<DexPair[] | undefined> {
+  const ca = tokenCa.trim();
+  const url = `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(ca)}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+  if (!response.ok) return undefined;
+  const body = (await response.json().catch(() => null)) as { pairs?: DexPair[] } | null;
+  return body?.pairs;
+}
+
 export async function fetchDexScreenerToken(tokenCa: string): Promise<DexScreenerTokenSnapshot> {
   const ca = tokenCa.trim();
   if (!isValidSolanaMint(ca)) throw new HttpError(400, "Invalid Solana token mint address");
 
-  const url = `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(ca)}`;
-  const response = await fetch(url, { signal: AbortSignal.timeout(12_000) });
-  if (!response.ok) throw new HttpError(502, `DexScreener unavailable (HTTP ${response.status})`);
-
-  const body = (await response.json().catch(() => null)) as { pairs?: DexPair[] } | null;
-  const pair = bestSolanaPair(body?.pairs, ca);
+  const pairs = await fetchPairsForMint(ca);
+  const pair = bestSolanaPairForMint(pairs, ca);
   const mapped = mapPair(ca, pair);
   if (!mapped) throw new HttpError(404, "No market cap data for this token on DexScreener");
   return mapped;
 }
 
+const BATCH_CONCURRENCY = 8;
+
+async function mapPool<T, R>(items: T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  let i = 0;
+  async function worker(): Promise<void> {
+    while (i < items.length) {
+      const idx = i;
+      i += 1;
+      out[idx] = await fn(items[idx]!);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => worker()));
+  return out;
+}
+
+/** One HTTP request per mint (accurate); parallelized. */
 export async function fetchDexScreenerTokensBatch(
   tokenCas: string[],
 ): Promise<Map<string, DexScreenerTokenSnapshot>> {
@@ -101,19 +142,15 @@ export async function fetchDexScreenerTokensBatch(
   const out = new Map<string, DexScreenerTokenSnapshot>();
   if (!unique.length) return out;
 
-  const chunkSize = 25;
-  for (let i = 0; i < unique.length; i += chunkSize) {
-    const chunk = unique.slice(i, i + chunkSize);
-    const url = `https://api.dexscreener.com/latest/dex/tokens/${chunk.map(encodeURIComponent).join(",")}`;
-    const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) continue;
-    const body = (await response.json().catch(() => null)) as { pairs?: DexPair[] } | null;
-    const pairs = body?.pairs ?? [];
-    for (const ca of chunk) {
-      const pair = bestSolanaPair(pairs, ca);
-      const mapped = mapPair(ca, pair);
-      if (mapped) out.set(ca, mapped);
+  await mapPool(unique, BATCH_CONCURRENCY, async (ca) => {
+    try {
+      const snap = await fetchDexScreenerToken(ca);
+      out.set(ca, snap);
+    } catch {
+      // skip — caller leaves row unchanged or handles missing
     }
-  }
+    return null;
+  });
+
   return out;
 }

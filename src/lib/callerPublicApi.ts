@@ -31,15 +31,21 @@ export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string
       : "Tracked from public X posts, unclaimed",
     bio: claimed ? ((row.bio as string | null) ?? null) : null,
     stats: stats
-      ? {
-          totalCalls: stats.total_calls as number,
-          winRate: Number(stats.win_rate),
-          avgPeakMultiple: Number(stats.avg_peak_multiple),
-          rugRate: Number(stats.rug_rate),
-          highRiskRate: Number(stats.high_risk_rate ?? 0),
-          alphaScore: Number(stats.alpha_score),
-          rank: stats.rank as number | null,
-        }
+      ? (() => {
+          const totalCalls = stats.total_calls as number;
+          const winRate = Number(stats.win_rate);
+          const avgPeak = Number(stats.avg_peak_multiple);
+          const hasQualityStats = winRate > 0 || avgPeak > 0.01;
+          return {
+            totalCalls,
+            winRate,
+            avgPeakMultiple: hasQualityStats ? avgPeak : null,
+            rugRate: Number(stats.rug_rate),
+            highRiskRate: Number(stats.high_risk_rate ?? 0),
+            alphaScore: Number(stats.alpha_score),
+            rank: stats.rank as number | null,
+          };
+        })()
       : null,
   };
 }

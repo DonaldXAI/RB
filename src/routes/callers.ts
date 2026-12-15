@@ -40,7 +40,7 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
     winSustainMinutes: config.CALLER_WIN_SUSTAIN_MINUTES,
     leaderboardPeriods: LEADERBOARD_PERIODS,
     disclaimer:
-      "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Calls are community-submitted; MC via DexScreener.",
+      "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and on-chain market cap via DexScreener.",
   });
 });
 
