@@ -30,6 +30,7 @@
 | Founder flags | `GET /api/founders/flags` → social/wallet gates + `campaignsAwaitingDeposit` |
 | Official X (footer / links) | `GET /api/social` → `{ officialXUsername, officialXUrl }` (from Render `OFFICIAL_X_USERNAME`, no `@`) |
 | **Contact support** (private Telegram bot) | `GET /api/support` → `{ telegramDeepLink, disclaimer }` — use **`telegramDeepLink`** for the button (not the announcements channel). Set Render `TELEGRAM_BOT_USERNAME`. Setup: `docs/TELEGRAM_SUPPORT_BOT.md` |
+| **Verified Callers** (`/callers`) | `GET /api/callers/*`, `POST /api/callers/calls`, auth `POST /api/callers/claim`. SQL: `sql/callers_leaderboard.sql`. Lovable: `docs/LOVABLE_CALLERS.md`. Remove KickoffIQ links. |
 
 ### Homepage ads (3 visible + 3 queue)
 

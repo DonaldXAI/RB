@@ -33,11 +33,13 @@ import { AD_ADDON_CATALOG, type AdAddonId } from "../lib/adAddons.js";
 import { safeOnChainVerifyError } from "../lib/clientSafeErrors.js";
 import { bountyDraftFromStoredCampaign, validateBountyCampaign } from "../services/campaignComplianceGuard.js";
 import adminEarlyAdoptersRouter from "./adminEarlyAdopters.js";
+import adminCallersRouter from "./adminCallers.js";
 
 const router = Router();
 router.use("/early-adopters", adminEarlyAdoptersRouter);
 // Admin auth is SIWS (x-admin-* headers) only. Bearer tokens are ignored and must not grant access.
 router.use(requireAdmin);
+router.use("/callers", adminCallersRouter);
 
 const listLimit = z.coerce.number().int().min(1).max(100).default(50);
 

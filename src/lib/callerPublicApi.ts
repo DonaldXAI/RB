@@ -1,0 +1,73 @@
+import { config } from "../config.js";
+
+export function includeDemoRows(): boolean {
+  return config.CALLERS_SHOW_DEMO === true;
+}
+
+export function jupiterSwapUrl(mint: string | null): string | null {
+  if (!mint) return null;
+  return `https://jup.ag/swap/USDC-${mint}`;
+}
+
+export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string, unknown> | null) {
+  return {
+    id: row.id as string,
+    handle: row.handle as string,
+    displayName: (row.display_name as string | null) ?? (row.handle as string),
+    platform: row.platform as string,
+    avatarUrl: (row.avatar_url as string | null) ?? null,
+    profileUrl: (row.profile_url as string | null) ?? null,
+    rhiveVerified: row.is_rhive_verified === true,
+    identityVerified: row.is_identity_verified === true,
+    bio: (row.bio as string | null) ?? null,
+    stats: stats
+      ? {
+          totalCalls: stats.total_calls as number,
+          winRate: Number(stats.win_rate),
+          avgPeakMultiple: Number(stats.avg_peak_multiple),
+          rugRate: Number(stats.rug_rate),
+          highRiskRate: Number(stats.high_risk_rate ?? 0),
+          alphaScore: Number(stats.alpha_score),
+          rank: stats.rank as number | null,
+        }
+      : null,
+  };
+}
+
+export function mapCallRow(
+  row: Record<string, unknown>,
+  options: { alphaPro: boolean; feedDelayMs: number },
+) {
+  const calledAt = new Date(row.called_at as string);
+  const ageMs = Date.now() - calledAt.getTime();
+  const locked = !options.alphaPro && ageMs < options.feedDelayMs;
+  const entryMc = Number(row.entry_mc);
+  const peakMc = Number(row.peak_mc);
+  const currentMc = Number(row.current_mc);
+  const peakMultiple = entryMc > 0 ? peakMc / entryMc : 0;
+  const tokenCa = row.token_ca as string;
+  const mint = config.RHIVE_MINT_ADDRESS;
+  return {
+    id: row.id as string,
+    callerId: row.caller_id as string,
+    tokenCa: locked ? null : tokenCa,
+    tokenSymbol: (row.token_symbol as string | null) ?? null,
+    tokenName: (row.token_name as string | null) ?? null,
+    postUrl: locked ? null : (row.post_url as string),
+    calledAt: calledAt.toISOString(),
+    entryMc: locked ? null : entryMc,
+    peakMc: locked ? null : peakMc,
+    currentMc: locked ? null : currentMc,
+    peakMultiple: locked ? null : Number(peakMultiple.toFixed(2)),
+    isWin: row.is_win === true,
+    isRug: row.is_rug === true,
+    isHighRisk: row.is_high_risk === true,
+    qualityPassed: row.quality_passed === true,
+    moderationStatus: row.moderation_status as string,
+    trackingStatus: row.tracking_status as string,
+    feedLocked: locked,
+    dexscreenerUrl: locked ? null : `https://dexscreener.com/solana/${tokenCa}`,
+    jupiterSwapUrl: locked ? null : jupiterSwapUrl(tokenCa),
+    rhiveJupiterUrl: jupiterSwapUrl(mint ?? null),
+  };
+}

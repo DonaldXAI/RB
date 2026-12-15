@@ -61,6 +61,7 @@ Run **once**, in order (skip any you know you already applied):
 | 7 | `sql/rhive_buyback_receipts.sql` |
 | 7b | `sql/rhive_utility_extensions.sql` — EA priority columns, ad/campaign queue priority, `user_security_events` |
 | 7c | `sql/telegram_support_bot.sql` — support tickets + bot session state |
+| 7d | **`sql/callers_v1_hardening.sql`** — verified caller leaderboard + `used_transactions.purpose` includes `caller_bond` (replaces draft `callers_leaderboard.sql`) |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |
 | 10 | `sql/remove_payout_social_gates.sql` — only if payouts still error on Telegram/X follow |

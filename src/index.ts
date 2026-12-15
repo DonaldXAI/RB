@@ -30,6 +30,8 @@ import rhiveRouter from "./routes/rhive.js";
 import earlyAdoptersRouter from "./routes/earlyAdopters.js";
 import webhooksEarlyAdoptersRouter from "./routes/webhooksEarlyAdopters.js";
 import webhooksTelegramRouter from "./routes/webhooksTelegram.js";
+import callersRouter from "./routes/callers.js";
+import { updateTrackingCallerCalls } from "./services/callerPriceCron.js";
 import { requireUser } from "./middleware/auth.js";
 import { adminLimiter, bountiesSubmitLimiter } from "./middleware/rateLimits.js";
 import { readEscrowUsdcBalance, readOwedObligationsUsdc } from "./services/escrow.js";
@@ -99,6 +101,7 @@ app.use("/api/payouts", payoutsRouter);
 app.use("/api/ads", adsRouter);
 app.use("/api/reputation", reputationRouter);
 app.use("/api/rhive", rhiveRouter);
+app.use("/api/callers", callersRouter);
 app.use("/api/early-adopters", earlyAdoptersRouter);
 app.use("/api/webhooks/early-adopters", webhooksEarlyAdoptersRouter);
 app.use("/api/webhooks/telegram", webhooksTelegramRouter);
@@ -291,6 +294,11 @@ async function runMaintenance(): Promise<void> {
       console.log(
         `[cron] vested ${vested}, reservations released ${reservations}, ads completed ${ads.completed}, ads promoted ${ads.promoted}, campaigns expired ${expired}, ea subs expired ${eaExpired}, ea ghosts ${eaGhosts}`,
       );
+    }
+
+    const callerPrices = await updateTrackingCallerCalls();
+    if (callerPrices.updated > 0) {
+      console.log(`[cron] caller call prices updated: ${callerPrices.updated}`);
     }
   } catch (error) {
     console.error("[cron] maintenance failed", error);

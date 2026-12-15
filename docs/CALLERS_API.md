@@ -1,0 +1,58 @@
+# Callers API (`/api/callers/*`)
+
+Module requires `RHIVE_MINT_ADDRESS` + `RHIVE_CALLER_BOND_ESCROW_WALLET` (see `GET /config` → `enabled`).
+
+## Public read
+
+| Method | Path | Auth | Notes |
+|--------|------|------|--------|
+| GET | `/config` | — | Mint, bond escrow, delays, Jupiter URL |
+| GET | `/leaderboard` | Optional Bearer | `period`, `verified`, `rhiveVerified`, `platform`, `q` |
+| GET | `/feed` | Optional Bearer | `verified`, `rhiveVerified`, `confluence` (Alpha Pro only) |
+| GET | `/by-handle/:handle` | Optional Bearer | Caller profile + published calls |
+
+**Alpha Pro:** Bearer session + linked profile wallet with on-chain $RHIVE ≥ `RHIVE_CALLER_ALPHA_MIN_TOKENS` (default 250k). Checked server-side (not `?wallet=`).
+
+**Feed lock:** Non–Alpha Pro see recent calls with `feedLocked: true` (token CA / MC hidden) for `RHIVE_CALLER_FEED_DELAY_MINUTES` (default 60).
+
+## Authenticated user
+
+| Method | Path | Body |
+|--------|------|------|
+| GET | `/access` | — | `alphaPro`, `tokenBalance` for linked wallet |
+| POST | `/calls` | See below | Submit call (bond required) |
+| POST | `/claim` | `{ "handle": "kolhandle" }` | Link caller row to your profile (identity badge) |
+| POST | `/reports` | `{ "callId", "reason" }` | Report a published call |
+
+### `POST /calls` (submit)
+
+Rate limit: 12/hour/IP. Max 5 submissions per profile per UTC day.
+
+```json
+{
+  "handle": "kolhandle",
+  "platform": "x",
+  "token_ca": "<solana mint>",
+  "post_url": "https://x.com/.../status/...",
+  "called_at": "2025-12-15T12:00:00.000Z",
+  "bond_tx_signature": "<spl transfer tx to bond escrow>"
+}
+```
+
+- Bond: send `RHIVE_CALLER_SUBMIT_BOND_TOKENS` (default 2,500) $RHIVE from **linked profile wallet** to `bondEscrowWallet` from `/config`. Tx signature must be unused.
+- **Auto-publish** if `platform` is `x` and normalized `profiles.x_username` matches `handle`; else `moderationStatus: "pending"` and admin Telegram alert.
+- When auto-published and escrow signer is configured, bond is returned immediately (`bondReturned: true`).
+
+## Admin (SIWS `x-admin-*` headers)
+
+Mounted under `/api/admin/callers` after `requireAdmin`.
+
+| Method | Path |
+|--------|------|
+| GET | `/calls/pending` |
+| POST | `/calls/:callId/approve` |
+| POST | `/calls/:callId/reject` | `{ "reason": "spam" \| "scam" \| "wrong_ca" \| "impersonation" \| "other" }` |
+
+Reject: optional bond forfeit (50% revenue / 50% return) when `RHIVE_CALLER_BOND_ESCROW_SIGNER` is set.
+
+Cron: caller price tracking runs with maintenance (see `callerPriceCron`).

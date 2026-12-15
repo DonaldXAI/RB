@@ -54,6 +54,18 @@ const EnvSchema = z.object({
   RHIVE_FOUNDER_GOLD_COMPLIANCE_PRIORITY: z.coerce.number().int().min(0).max(100).default(10),
   RHIVE_AD_QUEUE_PRIORITY_GOLD: z.coerce.number().int().default(20),
   RHIVE_AD_QUEUE_PRIORITY_SILVER: z.coerce.number().int().default(10),
+  /** /callers Alpha Pro: min $RHIVE token balance (not USD tier). */
+  RHIVE_CALLER_ALPHA_MIN_TOKENS: z.coerce.number().positive().default(250_000),
+  RHIVE_CALLER_FEED_DELAY_MINUTES: z.coerce.number().int().min(0).max(240).default(60),
+  RHIVE_CALLER_SUBMIT_BOND_TOKENS: z.coerce.number().positive().default(2500),
+  RHIVE_CALLER_SUBMIT_BOND_BURN_PCT: z.coerce.number().int().min(0).max(100).default(50),
+  RHIVE_CALLER_BOND_ESCROW_WALLET: z.string().min(32).optional(),
+  /** Base58-encoded secret key for bond escrow (hot wallet). Not named *PRIVATE_KEY* (keyless env guard). */
+  RHIVE_CALLER_BOND_ESCROW_SIGNER: z.string().min(32).optional(),
+  CALLER_MIN_LIQUIDITY_USD: z.coerce.number().nonnegative().default(10_000),
+  CALLER_MIN_PAIR_AGE_MINUTES: z.coerce.number().int().nonnegative().default(60),
+  CALLERS_SHOW_DEMO: z.string().optional(),
+  CALLER_WIN_SUSTAIN_MINUTES: z.coerce.number().int().positive().default(5),
   MIN_DAYS_VERIFIED_BEFORE_PAYOUT: z.coerce.number().int().min(0).max(30).default(1),
   ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY: z.coerce.number().int().positive().max(20).default(5),
   /** Pools at or above this USDC need admin compliance approval before deposit. */
@@ -155,6 +167,21 @@ function loadConfig() {
     RHIVE_FOUNDER_GOLD_COMPLIANCE_PRIORITY: data.RHIVE_FOUNDER_GOLD_COMPLIANCE_PRIORITY,
     RHIVE_AD_QUEUE_PRIORITY_GOLD: data.RHIVE_AD_QUEUE_PRIORITY_GOLD,
     RHIVE_AD_QUEUE_PRIORITY_SILVER: data.RHIVE_AD_QUEUE_PRIORITY_SILVER,
+    RHIVE_CALLER_ALPHA_MIN_TOKENS: data.RHIVE_CALLER_ALPHA_MIN_TOKENS,
+    RHIVE_CALLER_FEED_DELAY_MINUTES: data.RHIVE_CALLER_FEED_DELAY_MINUTES,
+    RHIVE_CALLER_SUBMIT_BOND_TOKENS: data.RHIVE_CALLER_SUBMIT_BOND_TOKENS,
+    RHIVE_CALLER_SUBMIT_BOND_BURN_PCT: data.RHIVE_CALLER_SUBMIT_BOND_BURN_PCT,
+    RHIVE_CALLER_BOND_ESCROW_WALLET: data.RHIVE_CALLER_BOND_ESCROW_WALLET?.trim()
+      ? publicAddress(data.RHIVE_CALLER_BOND_ESCROW_WALLET, "RHIVE_CALLER_BOND_ESCROW_WALLET")
+      : undefined,
+    RHIVE_CALLER_BOND_ESCROW_SIGNER: data.RHIVE_CALLER_BOND_ESCROW_SIGNER?.trim() || undefined,
+    CALLER_MIN_LIQUIDITY_USD: data.CALLER_MIN_LIQUIDITY_USD,
+    CALLER_MIN_PAIR_AGE_MINUTES: data.CALLER_MIN_PAIR_AGE_MINUTES,
+    CALLERS_SHOW_DEMO: data.CALLERS_SHOW_DEMO === "true",
+    CALLER_WIN_SUSTAIN_MINUTES: data.CALLER_WIN_SUSTAIN_MINUTES,
+    callersModuleEnabled: Boolean(
+      RHIVE_MINT_ADDRESS && data.RHIVE_CALLER_BOND_ESCROW_WALLET?.trim(),
+    ),
     MIN_DAYS_VERIFIED_BEFORE_PAYOUT: data.MIN_DAYS_VERIFIED_BEFORE_PAYOUT,
     ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY: data.ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY,
     rhiveTiersEnabled: Boolean(RHIVE_MINT_ADDRESS),

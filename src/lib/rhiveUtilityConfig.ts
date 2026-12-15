@@ -36,6 +36,12 @@ export function publicRhiveUtilityConfig() {
     buybackTransparency: {
       publicReceiptLimit: 24,
     },
+    callerAnalytics: {
+      route: "/callers",
+      alphaProMinTokens: config.RHIVE_CALLER_ALPHA_MIN_TOKENS,
+      feedDelayMinutes: config.RHIVE_CALLER_FEED_DELAY_MINUTES,
+      mint: config.RHIVE_MINT_ADDRESS ?? "63F3fcfyxN29bunho5QgB1vWpkwCCRQs2ToFYhwbjupx",
+    },
     security: {
       minDaysVerifiedBeforeFirstPayout: config.MIN_DAYS_VERIFIED_BEFORE_PAYOUT,
       eligibilityAiReviewsMaxPerUtcDay: config.ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY,

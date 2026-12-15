@@ -130,3 +130,15 @@ export const telegramSupportWebhookLimiter = limiter({
   limit: 120,
   keyGenerator: (req) => `tg-wh:${req.ip ?? "unknown"}`,
 });
+
+export const callersIngestLimiter = limiter({
+  windowMs: 60 * 60 * 1000,
+  limit: 12,
+  keyGenerator: (req) => `callers-ingest:${req.ip ?? "unknown"}`,
+});
+
+export const callersReadLimiter = limiter({
+  windowMs: 60 * 1000,
+  limit: 60,
+  keyGenerator: (req) => `callers-read:${req.ip ?? "unknown"}`,
+});
