@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "audit:deps": "npm audit --audit-level=high",
     "import:callers-launch": "tsx scripts/import-callers-launch.ts",
-    "reconcile:caller-prices": "tsx scripts/reconcile-caller-prices.ts"
+    "reconcile:caller-prices": "node dist/cli/reconcileCallerPricesCli.js",
+    "reconcile:caller-prices:dev": "tsx scripts/reconcile-caller-prices.ts"
   },
   "dependencies": {
     "@solana/spl-token": "^0.4.13",
