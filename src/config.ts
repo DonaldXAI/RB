@@ -31,6 +31,10 @@ const EnvSchema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().min(1),
   TELEGRAM_CHANNEL_ID: z.string().min(1),
   ADMIN_TELEGRAM_CHAT_ID: z.string().min(1).optional(),
+  /** setWebhook secret_token — header X-Telegram-Bot-Api-Secret-Token */
+  TELEGRAM_WEBHOOK_SECRET: z.string().min(16).optional(),
+  /** @username without @ — for t.me links on the frontend */
+  TELEGRAM_BOT_USERNAME: z.string().min(3).optional(),
   /** Comma-separated https origins (e.g. Lovable preview URLs). */
   CORS_EXTRA_ORIGINS: z.string().optional().default(""),
   /** Set when $RHIVE CA is live on mainnet. Tier checks stay disabled until set. */
@@ -105,7 +109,10 @@ function loadConfig() {
   assertProductionOrigins(data.FRONTEND_ORIGIN, corsExtraOrigins);
 
   if (process.env.NODE_ENV === "production" && !data.ADMIN_TELEGRAM_CHAT_ID) {
-    console.warn("[config] ADMIN_TELEGRAM_CHAT_ID is unset; escrow underfunding will only appear in logs");
+    console.warn("[config] ADMIN_TELEGRAM_CHAT_ID is unset; escrow underfunding and support tickets will only appear in logs");
+  }
+  if (process.env.NODE_ENV === "production" && !data.TELEGRAM_WEBHOOK_SECRET?.trim()) {
+    console.warn("[config] TELEGRAM_WEBHOOK_SECRET is unset; Telegram support webhook will reject requests in production");
   }
   if (!data.X_API_BEARER_TOKEN?.trim()) {
     console.warn(
@@ -158,6 +165,8 @@ function loadConfig() {
     EA_BETA_REWARDS_WALLET_ADDRESS: data.EA_BETA_REWARDS_WALLET_ADDRESS?.trim()
       ? publicAddress(data.EA_BETA_REWARDS_WALLET_ADDRESS, "EA_BETA_REWARDS_WALLET_ADDRESS")
       : undefined,
+    TELEGRAM_WEBHOOK_SECRET: data.TELEGRAM_WEBHOOK_SECRET?.trim() || undefined,
+    TELEGRAM_BOT_USERNAME: data.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "") || undefined,
   };
 }
 

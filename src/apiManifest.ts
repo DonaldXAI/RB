@@ -87,6 +87,8 @@ export const ROUTE_MANIFEST = [
   "GET /api/early-adopters/invites",
   "POST /api/early-adopters/invites",
   "POST /api/webhooks/early-adopters",
+  "POST /api/webhooks/telegram",
+  "GET /api/support",
   "GET /api/admin/early-adopters/applications",
   "GET /api/reputation/me",
   "GET /api/reputation/:profileId",

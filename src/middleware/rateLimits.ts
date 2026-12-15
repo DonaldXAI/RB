@@ -124,3 +124,9 @@ export const eaWebhookLimiter = limiter({
   limit: 30,
   keyGenerator: (req) => `ea-wh:${req.ip ?? "unknown"}`,
 });
+
+export const telegramSupportWebhookLimiter = limiter({
+  windowMs: 60 * 1000,
+  limit: 120,
+  keyGenerator: (req) => `tg-wh:${req.ip ?? "unknown"}`,
+});

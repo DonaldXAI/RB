@@ -1,0 +1,54 @@
+# Telegram support bot (webhook)
+
+Private user support via your existing `TELEGRAM_BOT_TOKEN`. Channel posts stay unchanged.
+
+## Supabase
+
+Run once: `sql/telegram_support_bot.sql`
+
+## Render env
+
+| Variable | Purpose |
+|----------|---------|
+| `TELEGRAM_BOT_TOKEN` | Same bot as channel broadcasts |
+| `ADMIN_TELEGRAM_CHAT_ID` | Where tickets are forwarded (admin user or private ops chat id) |
+| `TELEGRAM_WEBHOOK_SECRET` | Random secret (e.g. `openssl rand -hex 32`) |
+| `TELEGRAM_BOT_USERNAME` | Bot `@name` without `@` — for `GET /api/support` deep link |
+
+## Register webhook (once per deploy URL)
+
+Replace `YOUR_SECRET` and call after deploy:
+
+```bash
+curl -s "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
+  -H "content-type: application/json" \
+  -d '{
+    "url": "https://rb-d5yp.onrender.com/api/webhooks/telegram",
+    "secret_token": "YOUR_SECRET",
+    "allowed_updates": ["message", "callback_query"]
+  }'
+```
+
+`TELEGRAM_WEBHOOK_SECRET` on Render must match `secret_token`.
+
+Check:
+
+```bash
+curl -s "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
+```
+
+## BotFather
+
+- Users open `https://t.me/<BOT_USERNAME>?start=support` (from `GET /api/support` → `telegramDeepLink`).
+- Channel link on the website can remain for announcements only.
+
+## Frontend (Lovable)
+
+`GET /api/support` → use `telegramDeepLink` for “Contact support” (not the public channel).
+
+## Flow
+
+1. `/start` → category keyboard (15 topics).
+2. User picks category → bot asks for one detailed message.
+3. Ticket stored in `support_tickets`; copy sent to `ADMIN_TELEGRAM_CHAT_ID`.
+4. User gets short ticket id; `/start` opens a new topic.
