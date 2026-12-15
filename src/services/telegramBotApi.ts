@@ -44,6 +44,28 @@ export async function sendTelegramChatMessage(
   return result.ok;
 }
 
+export async function editTelegramChatMessage(
+  chatId: number | string,
+  messageId: number,
+  text: string,
+  options?: {
+    parseMode?: "HTML" | "Markdown";
+    replyMarkup?: Record<string, unknown>;
+    disablePreview?: boolean;
+  },
+): Promise<boolean> {
+  const body: Record<string, unknown> = {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    parse_mode: options?.parseMode ?? "HTML",
+    disable_web_page_preview: options?.disablePreview ?? true,
+  };
+  if (options?.replyMarkup) body.reply_markup = options.replyMarkup;
+  const result = await telegramApi<true>("editMessageText", body);
+  return result.ok;
+}
+
 export async function answerCallbackQuery(callbackQueryId: string, text?: string): Promise<void> {
   await telegramApi<true>("answerCallbackQuery", {
     callback_query_id: callbackQueryId,

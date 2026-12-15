@@ -6,6 +6,7 @@ import {
 } from "../lib/telegramSupportCategories.js";
 import {
   answerCallbackQuery,
+  editTelegramChatMessage,
   sendTelegramChatMessage,
   supportBackKeyboard,
   supportCategoryKeyboard,
@@ -32,7 +33,7 @@ type TelegramUpdate = {
     id: string;
     from: TelegramUser;
     data?: string;
-    message?: { chat: { id: number } };
+    message?: { message_id: number; chat: { id: number } };
   };
 };
 
@@ -176,10 +177,14 @@ async function createTicket(input: {
   return inserted.data.id as string;
 }
 
-async function sendMainMenu(chatId: number): Promise<void> {
-  await sendTelegramChatMessage(chatId, welcomeText(), {
-    replyMarkup: supportCategoryKeyboard(),
-  });
+async function sendMainMenu(chatId: number, editMessageId?: number): Promise<void> {
+  const text = welcomeText();
+  const replyMarkup = supportCategoryKeyboard();
+  if (editMessageId !== undefined) {
+    const edited = await editTelegramChatMessage(chatId, editMessageId, text, { replyMarkup });
+    if (edited) return;
+  }
+  await sendTelegramChatMessage(chatId, text, { replyMarkup });
 }
 
 async function onStart(chatId: number): Promise<void> {
@@ -187,14 +192,20 @@ async function onStart(chatId: number): Promise<void> {
   await sendMainMenu(chatId);
 }
 
-async function onCategoryPicked(chatId: number, categoryId: SupportCategoryId): Promise<void> {
+function categoryPromptText(categoryId: SupportCategoryId): string {
   const cat = supportCategoryById(categoryId)!;
+  return `<b>${escapeHtml(cat.label)}</b>\n\n${escapeHtml(cat.prompt)}\n\nSend your message as <b>one reply</b> (min ${MIN_BODY_LEN} characters).`;
+}
+
+async function onCategoryPicked(chatId: number, categoryId: SupportCategoryId, editMessageId?: number): Promise<void> {
   await upsertSession(String(chatId), categoryId);
-  await sendTelegramChatMessage(
-    chatId,
-    `<b>${escapeHtml(cat.label)}</b>\n\n${escapeHtml(cat.prompt)}\n\nSend your message as <b>one reply</b> (min ${MIN_BODY_LEN} characters).`,
-    { replyMarkup: supportBackKeyboard() },
-  );
+  const text = categoryPromptText(categoryId);
+  const replyMarkup = supportBackKeyboard();
+  if (editMessageId !== undefined) {
+    const edited = await editTelegramChatMessage(chatId, editMessageId, text, { replyMarkup });
+    if (edited) return;
+  }
+  await sendTelegramChatMessage(chatId, text, { replyMarkup });
 }
 
 async function handleAdminSupportReply(chatId: number, text: string): Promise<boolean> {
@@ -329,16 +340,18 @@ async function onTextMessage(chatId: number, from: TelegramUser, text: string): 
 export async function handleTelegramSupportUpdate(update: TelegramUpdate): Promise<void> {
   if (update.callback_query?.data) {
     const menuAction = parseSupportMenuCallback(update.callback_query.data);
-    const chatId = update.callback_query.message?.chat.id;
+    const callbackMessage = update.callback_query.message;
+    const chatId = callbackMessage?.chat.id;
+    const messageId = callbackMessage?.message_id;
     if (menuAction === "back" && chatId) {
       await answerCallbackQuery(update.callback_query.id, "Back to topics");
       await clearSession(String(chatId));
-      await sendMainMenu(chatId);
+      await sendMainMenu(chatId, messageId);
       return;
     }
     if (menuAction && menuAction !== "back" && chatId) {
       await answerCallbackQuery(update.callback_query.id, supportCategoryById(menuAction)?.label);
-      await onCategoryPicked(chatId, menuAction);
+      await onCategoryPicked(chatId, menuAction, messageId);
       return;
     }
     await answerCallbackQuery(update.callback_query.id);
