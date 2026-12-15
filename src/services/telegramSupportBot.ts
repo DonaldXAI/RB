@@ -1,12 +1,13 @@
 import { config, supabase, throwDb } from "../config.js";
 import {
-  parseCategoryCallbackData,
+  parseSupportMenuCallback,
   supportCategoryById,
   type SupportCategoryId,
 } from "../lib/telegramSupportCategories.js";
 import {
   answerCallbackQuery,
   sendTelegramChatMessage,
+  supportBackKeyboard,
   supportCategoryKeyboard,
 } from "./telegramBotApi.js";
 
@@ -39,16 +40,29 @@ function escapeHtml(raw: string): string {
   return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function announcementsChannelLink(): string {
+  const user = config.TELEGRAM_CHANNEL_USERNAME ?? "RaidHive";
+  const href = `https://t.me/${user}`;
+  return `<a href="${href}">@${escapeHtml(user)}</a>`;
+}
+
 function welcomeText(): string {
   return [
     "<b>RaidHive Support</b>",
     "",
     "Pick a topic below. We’ll ask for one message with details.",
     "",
-    "Announcements live in our Telegram channel — this bot is for <b>private support</b> only.",
+    `Announcements: our Telegram channel ${announcementsChannelLink()}.`,
+    "This bot is for <b>private support</b> only.",
     "",
     "Never share seed phrases or private keys.",
   ].join("\n");
+}
+
+function isAdminTelegramChat(chatId: number): boolean {
+  const admin = config.ADMIN_TELEGRAM_CHAT_ID?.trim();
+  if (!admin) return false;
+  return String(chatId) === admin;
 }
 
 async function upsertSession(chatId: string, category: SupportCategoryId | null): Promise<void> {
@@ -121,6 +135,12 @@ async function notifyAdminTicket(input: {
   ];
   if (input.profileId) lines.push(`<b>RaidHive profile:</b> <code>${escapeHtml(input.profileId)}</code>`);
   lines.push("", escapeHtml(input.body.slice(0, 3500)));
+  const shortId = input.ticketId.slice(0, 8);
+  lines.push(
+    "",
+    `<i>Reply to user (they only see “RaidHive Support”):</i>`,
+    `<code>/reply ${shortId} your message</code>`,
+  );
   await sendTelegramChatMessage(adminChat, lines.join("\n"));
 }
 
@@ -173,7 +193,75 @@ async function onCategoryPicked(chatId: number, categoryId: SupportCategoryId): 
   await sendTelegramChatMessage(
     chatId,
     `<b>${escapeHtml(cat.label)}</b>\n\n${escapeHtml(cat.prompt)}\n\nSend your message as <b>one reply</b> (min ${MIN_BODY_LEN} characters).`,
+    { replyMarkup: supportBackKeyboard() },
   );
+}
+
+async function handleAdminSupportReply(chatId: number, text: string): Promise<boolean> {
+  if (!isAdminTelegramChat(chatId)) return false;
+
+  const trimmed = text.trim();
+  if (trimmed === "/supporthelp" || trimmed === "/reply") {
+    await sendTelegramChatMessage(
+      chatId,
+      [
+        "<b>Support replies</b>",
+        "Users only see messages from <b>RaidHive Support</b> (your Telegram identity is not shown).",
+        "",
+        "Format:",
+        "<code>/reply TICKETID message</code>",
+        "",
+        "TICKETID = first 8 characters from the ticket notification.",
+      ].join("\n"),
+    );
+    return true;
+  }
+
+  const match = trimmed.match(/^\/reply\s+([0-9a-fA-F]{8})\s+([\s\S]+)$/);
+  if (!match) return false;
+
+  const prefix = match[1].toLowerCase();
+  const replyBody = match[2].trim();
+  if (replyBody.length < 1) {
+    await sendTelegramChatMessage(chatId, "Add a message after the ticket id. Example: <code>/reply abc12345 Thanks for reaching out…</code>");
+    return true;
+  }
+
+  const recent = await supabase
+    .from("support_tickets")
+    .select("id, telegram_chat_id, status")
+    .order("created_at", { ascending: false })
+    .limit(80);
+  if (recent.error) {
+    const msg = recent.error.message.toLowerCase();
+    if (msg.includes("support_tickets") && msg.includes("does not exist")) {
+      await sendTelegramChatMessage(chatId, "support_tickets table missing — run sql/telegram_support_bot.sql");
+      return true;
+    }
+    throwDb(recent.error, "load tickets for admin reply");
+  }
+
+  const ticket = (recent.data ?? []).find((row) => String(row.id).toLowerCase().startsWith(prefix));
+  if (!ticket) {
+    await sendTelegramChatMessage(chatId, `No ticket found starting with <code>${escapeHtml(prefix)}</code>.`);
+    return true;
+  }
+
+  const userChatId = ticket.telegram_chat_id as string;
+  const sent = await sendTelegramChatMessage(
+    userChatId,
+    ["<b>RaidHive Support</b>", "", escapeHtml(replyBody.slice(0, 3500))].join("\n"),
+  );
+  if (!sent) {
+    await sendTelegramChatMessage(chatId, "Could not deliver to the user (they may have blocked the bot).");
+    return true;
+  }
+
+  await sendTelegramChatMessage(
+    chatId,
+    `Sent to user for ticket <code>#${escapeHtml(String(ticket.id).slice(0, 8))}</code>.`,
+  );
+  return true;
 }
 
 async function onTextMessage(chatId: number, from: TelegramUser, text: string): Promise<void> {
@@ -212,7 +300,7 @@ async function onTextMessage(chatId: number, from: TelegramUser, text: string): 
   if (!ticketId) {
     await sendTelegramChatMessage(
       chatId,
-      "We could not save your ticket right now. Email support via the website or try again later.",
+      "We could not save your ticket right now. Try again in a few minutes or send /start.",
     );
     return;
   }
@@ -240,19 +328,29 @@ async function onTextMessage(chatId: number, from: TelegramUser, text: string): 
 
 export async function handleTelegramSupportUpdate(update: TelegramUpdate): Promise<void> {
   if (update.callback_query?.data) {
-    const categoryId = parseCategoryCallbackData(update.callback_query.data);
+    const menuAction = parseSupportMenuCallback(update.callback_query.data);
     const chatId = update.callback_query.message?.chat.id;
-    if (categoryId && chatId) {
-      await answerCallbackQuery(update.callback_query.id, supportCategoryById(categoryId)?.label);
-      await onCategoryPicked(chatId, categoryId);
-    } else {
-      await answerCallbackQuery(update.callback_query.id);
+    if (menuAction === "back" && chatId) {
+      await answerCallbackQuery(update.callback_query.id, "Back to topics");
+      await clearSession(String(chatId));
+      await sendMainMenu(chatId);
+      return;
     }
+    if (menuAction && menuAction !== "back" && chatId) {
+      await answerCallbackQuery(update.callback_query.id, supportCategoryById(menuAction)?.label);
+      await onCategoryPicked(chatId, menuAction);
+      return;
+    }
+    await answerCallbackQuery(update.callback_query.id);
     return;
   }
 
   const message = update.message;
   if (!message?.text || !message.from) return;
+
+  const handledAdmin = await handleAdminSupportReply(message.chat.id, message.text);
+  if (handledAdmin) return;
+
   if (message.chat.type !== "private") return;
 
   await onTextMessage(message.chat.id, message.from, message.text);

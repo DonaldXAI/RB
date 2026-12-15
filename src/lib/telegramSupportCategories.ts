@@ -26,7 +26,7 @@ export const SUPPORT_CATEGORIES: SupportCategory[] = [
     id: "account_login",
     label: "Account & login",
     prompt:
-      "Describe the login issue (Google/email/OAuth). Include your RaidHive email or user id if you know it. Never share passwords or seed phrases.",
+      "Describe the sign-in issue (X login on raidhive.xyz). Include your RaidHive profile id from Settings if you know it. Never share passwords or seed phrases.",
   },
   {
     id: "wallet_payouts",
@@ -43,7 +43,8 @@ export const SUPPORT_CATEGORIES: SupportCategory[] = [
   {
     id: "eligibility",
     label: "Eligibility / verified",
-    prompt: "What step failed (X check, cooldown, checklist item)? Your X @handle helps us research.",
+    prompt:
+      "What step failed (X check, cooldown, checklist item)? Include the X username linked on your RaidHive profile (plain text, not a Telegram tag).",
   },
   {
     id: "rhive_perks",
@@ -79,7 +80,8 @@ export const SUPPORT_CATEGORIES: SupportCategory[] = [
   {
     id: "partnership",
     label: "Partnership / BD",
-    prompt: "Company/project, what you're proposing, and best contact email or X @handle.",
+    prompt:
+      "Company or project, what you're proposing, and how to reach you on X (username only — do not use the @ symbol).",
   },
   {
     id: "press",
@@ -110,6 +112,7 @@ export function supportCategoryById(id: string): SupportCategory | null {
 }
 
 export const SUPPORT_CALLBACK_PREFIX = "sup:cat:";
+export const SUPPORT_BACK_CALLBACK = "sup:back";
 
 export function categoryCallbackData(id: SupportCategoryId): string {
   return `${SUPPORT_CALLBACK_PREFIX}${id}`;
@@ -119,4 +122,10 @@ export function parseCategoryCallbackData(data: string): SupportCategoryId | nul
   if (!data.startsWith(SUPPORT_CALLBACK_PREFIX)) return null;
   const id = data.slice(SUPPORT_CALLBACK_PREFIX.length);
   return supportCategoryById(id) ? (id as SupportCategoryId) : null;
+}
+
+export function parseSupportMenuCallback(data: string): SupportCategoryId | "back" | null {
+  if (data === SUPPORT_BACK_CALLBACK) return "back";
+  const categoryId = parseCategoryCallbackData(data);
+  return categoryId ?? null;
 }

@@ -15,6 +15,10 @@ router.get("/support", (_req, res) => {
     telegramDeepLink: bot ? `https://t.me/${bot}?start=${startParam}` : null,
     startParam,
     announcementsChannelId: config.TELEGRAM_CHANNEL_ID ?? null,
+    announcementsChannelUsername: config.TELEGRAM_CHANNEL_USERNAME ?? null,
+    announcementsChannelUrl: config.TELEGRAM_CHANNEL_USERNAME
+      ? `https://t.me/${config.TELEGRAM_CHANNEL_USERNAME}`
+      : null,
     disclaimer: "Never share seed phrases or private keys in support messages.",
   });
 });

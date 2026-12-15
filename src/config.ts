@@ -30,6 +30,8 @@ const EnvSchema = z.object({
   OPENAI_API_KEY: z.string().min(1),
   TELEGRAM_BOT_TOKEN: z.string().min(1),
   TELEGRAM_CHANNEL_ID: z.string().min(1),
+  /** Public channel @name without @ (e.g. RaidHive) for support bot copy + links */
+  TELEGRAM_CHANNEL_USERNAME: z.string().min(1).optional(),
   ADMIN_TELEGRAM_CHAT_ID: z.string().min(1).optional(),
   /** setWebhook secret_token — header X-Telegram-Bot-Api-Secret-Token */
   TELEGRAM_WEBHOOK_SECRET: z.string().min(16).optional(),
@@ -167,6 +169,7 @@ function loadConfig() {
       : undefined,
     TELEGRAM_WEBHOOK_SECRET: data.TELEGRAM_WEBHOOK_SECRET?.trim() || undefined,
     TELEGRAM_BOT_USERNAME: data.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "") || undefined,
+    TELEGRAM_CHANNEL_USERNAME: data.TELEGRAM_CHANNEL_USERNAME?.trim().replace(/^@/, "") || "RaidHive",
   };
 }
 

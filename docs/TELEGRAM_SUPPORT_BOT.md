@@ -48,7 +48,19 @@ curl -s "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 
 ## Flow
 
-1. `/start` → category keyboard (15 topics).
-2. User picks category → bot asks for one detailed message.
+1. `/start` → category keyboard (15 topics, one button per row).
+2. User picks category → prompt + **← Back to topics**; user sends one detailed message.
 3. Ticket stored in `support_tickets`; copy sent to `ADMIN_TELEGRAM_CHAT_ID`.
 4. User gets short ticket id; `/start` opens a new topic.
+
+## Admin replies (anonymous to the user)
+
+The user only sees messages signed **RaidHive Support** — not your personal Telegram username.
+
+From the **admin chat** (`ADMIN_TELEGRAM_CHAT_ID`), reply:
+
+```text
+/reply abc12345 Your message to the user here
+```
+
+`abc12345` = first 8 chars of the ticket id in the notification. Help: `/supporthelp`

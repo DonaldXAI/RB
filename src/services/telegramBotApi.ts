@@ -1,6 +1,7 @@
 import { config } from "../config.js";
 import {
   categoryCallbackData,
+  SUPPORT_BACK_CALLBACK,
   SUPPORT_CATEGORIES,
 } from "../lib/telegramSupportCategories.js";
 
@@ -51,22 +52,16 @@ export async function answerCallbackQuery(callbackQueryId: string, text?: string
   });
 }
 
+/** One full-width button per row (cleaner on mobile). */
 export function supportCategoryKeyboard(): Record<string, unknown> {
-  const rows: { text: string; callback_data: string }[][] = [];
-  for (let i = 0; i < SUPPORT_CATEGORIES.length; i += 2) {
-    const row: { text: string; callback_data: string }[] = [
-      {
-        text: SUPPORT_CATEGORIES[i].label,
-        callback_data: categoryCallbackData(SUPPORT_CATEGORIES[i].id),
-      },
-    ];
-    if (SUPPORT_CATEGORIES[i + 1]) {
-      row.push({
-        text: SUPPORT_CATEGORIES[i + 1].label,
-        callback_data: categoryCallbackData(SUPPORT_CATEGORIES[i + 1].id),
-      });
-    }
-    rows.push(row);
-  }
+  const rows = SUPPORT_CATEGORIES.map((c) => [
+    { text: c.label, callback_data: categoryCallbackData(c.id) },
+  ]);
   return { inline_keyboard: rows };
+}
+
+export function supportBackKeyboard(): Record<string, unknown> {
+  return {
+    inline_keyboard: [[{ text: "← Back to topics", callback_data: SUPPORT_BACK_CALLBACK }]],
+  };
 }
