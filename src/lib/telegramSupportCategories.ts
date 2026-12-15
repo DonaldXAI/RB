@@ -4,6 +4,8 @@ export type SupportCategoryId =
   | "change_wallet"
   | "eligibility"
   | "rhive_perks"
+  | "rhive_token"
+  | "verified_callers"
   | "bounties"
   | "founder_launch"
   | "early_adopters"
@@ -48,8 +50,21 @@ export const SUPPORT_CATEGORIES: SupportCategory[] = [
   },
   {
     id: "rhive_perks",
-    label: "$RHIVE & perks",
-    prompt: "Describe sync/perks/tier issue. Include linked wallet public address (not seed phrase).",
+    label: "$RHIVE perks (bounties)",
+    prompt:
+      "RaidHive Bounty perks (Settings → enable perks, tier sync, boosted USDC rates). Include linked wallet public address and what you expected vs what happened. Never share seed phrases.",
+  },
+  {
+    id: "rhive_token",
+    label: "$RHIVE token & buybacks",
+    prompt:
+      "token.raidhive.xyz — swaps, balances, weekly buyback receipts, or vesting/LP questions. Include wallet public address and tx signatures if you have them. Never share seed phrases.",
+  },
+  {
+    id: "verified_callers",
+    label: "Verified Callers",
+    prompt:
+      "raidhive.xyz/callers — submit/claim handle, 2,500 $RHIVE submit bond, Alpha Pro (250k $RHIVE), feed delay, pending review, or report abuse. Include caller handle, call id or tx signature if relevant. Never share seed phrases.",
   },
   {
     id: "bounties",

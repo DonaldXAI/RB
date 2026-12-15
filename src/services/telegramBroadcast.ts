@@ -28,6 +28,10 @@ export function buyRhiveUrl(): string {
   return "https://token.raidhive.xyz";
 }
 
+export function verifiedCallersUrl(): string {
+  return `${publicRaidhiveOrigin()}/callers`;
+}
+
 function solscanTxUrl(signature: string): string {
   const trimmed = signature.trim();
   return `https://solscan.io/tx/${trimmed}`;

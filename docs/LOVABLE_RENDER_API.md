@@ -92,10 +92,10 @@
 
 | Event | Trigger | Buttons |
 |-------|---------|--------|
-| New raid funded | `verify-deposit` → campaign `active` | Row 1: **View bounty** (raid URL, left) + **$RHIVE Site** (token page, right); optional founder **project site** row |
-| Pool ~80% full | verified raid when `remaining ≤ 20%` of budget | Row 1: **Submit work**. Same **2×2 ecosystem** footer |
+| New raid funded | `verify-deposit` → campaign `active` | Row 1: **View bounty** + **RaidHive** (www); optional **project site** row; footer **Verified Callers** + **$RHIVE Token** |
+| Pool ~80% full | verified raid when `remaining ≤ 20%` of budget | Row 1: **Submit work**. Same footer |
 | Raid completed | campaign `status=completed` | Row 1: **Launch a pool**. Same footer |
-| Sunday buyback | Cron + pending `rhive_buyback_receipts` row | Row 1: **Solscan** tx. Same footer |
+| Sunday buyback | Cron + pending `rhive_buyback_receipts` row | Footer **RaidHive** + **Verified Callers** + **$RHIVE Token**; then **Solscan** tx |
 | Founder ad (Telegram boost) | Booking goes `active` + add-on | Row 1: **`$TICKER` Site** + **`𝕏 $TICKER`** (from `headline` / `promoXUrl`). Same ecosystem footer |
 
 **Bot:** Telegram bot must be **admin** on the channel (`TELEGRAM_CHANNEL_ID`). **Admin:** `POST /api/admin/rhive/buyback-receipt` (optional `broadcastNow: true`); revenue helper `GET /api/admin/rhive/revenue-summary?periodStart=&periodEnd=`.

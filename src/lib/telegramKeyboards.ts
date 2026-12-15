@@ -1,7 +1,7 @@
 import { config } from "../config.js";
 import { dollarTickerLabel } from "./promoTicker.js";
 import type { InlineButton } from "../services/telegramBroadcast.js";
-import { buyRhiveUrl, raidCampaignUrl } from "../services/telegramBroadcast.js";
+import { buyRhiveUrl, publicRaidhiveOrigin, raidCampaignUrl, verifiedCallersUrl } from "../services/telegramBroadcast.js";
 
 export function officialXProfileUrl(): string {
   return `https://x.com/${config.OFFICIAL_X_USERNAME}`;
@@ -15,9 +15,15 @@ function normalizeUrlHost(url: string): string | null {
   }
 }
 
-/** Shared footer — single $RHIVE token link (no duplicate site / Kickoff / X tiles). */
+/** Shared footer — Bounties hub + Callers + token site (no Kickoff / legacy tiles). */
 export function raidHiveEcosystemKeyboard(): InlineButton[][] {
-  return [[{ text: "🪙 $RHIVE", url: buyRhiveUrl(), style: "primary" }]];
+  return [
+    [
+      { text: "🌐 RaidHive", url: publicRaidhiveOrigin(), style: "primary" },
+      { text: "📊 Verified Callers", url: verifiedCallersUrl(), style: "primary" },
+    ],
+    [{ text: "🪙 $RHIVE Token", url: buyRhiveUrl(), style: "primary" }],
+  ];
 }
 
 /** Bounty channel post: View bounty (primary, left) + $RHIVE Site (secondary); optional founder site row. */
@@ -37,8 +43,8 @@ export function bountyCampaignBroadcastKeyboard(input: {
         style: "danger",
       },
       {
-        text: "$RHIVE Site",
-        url: buyRhiveUrl(),
+        text: "🌐 RaidHive",
+        url: publicRaidhiveOrigin(),
         style: "primary",
       },
     ],
@@ -59,6 +65,13 @@ export function bountyCampaignBroadcastKeyboard(input: {
       },
     ]);
   }
+
+  rows.push(
+    [
+      { text: "📊 Verified Callers", url: verifiedCallersUrl(), style: "primary" },
+      { text: "🪙 $RHIVE Token", url: buyRhiveUrl(), style: "primary" },
+    ],
+  );
 
   return rows;
 }

@@ -154,7 +154,7 @@ export async function sendCampaignFundedBroadcastNow(
     `Budget: $${usd(budget)} USDC (escrow)`,
     `Platform: ${platformUrl}`,
     "",
-    `Create & submit ${submitPhrase} per the campaign rubric to earn USDC. ($RHIVE is our ecosystem token; payouts are 100% USDC.)`,
+    `Create & submit ${submitPhrase} per the campaign rubric to earn USDC. ($RHIVE utility covers RaidHive Bounties + Verified Caller Analytics; bounty payouts are 100% USDC.)`,
   ].join("\n");
 
   const result = await sendTelegramChannelMessage(text, {

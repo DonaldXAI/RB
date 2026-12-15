@@ -48,10 +48,15 @@ function announcementsChannelLink(): string {
 }
 
 function welcomeText(): string {
+  const site = config.FRONTEND_ORIGIN?.trim() || "https://www.raidhive.xyz";
+  const callers = `${site.replace(/\/$/, "")}/callers`;
   return [
     "<b>RaidHive Support</b>",
     "",
     "Pick a topic below. We’ll ask for one message with details.",
+    "",
+    `<b>Product:</b> RaidHive Bounties + Verified Caller Analytics`,
+    `<a href="${callers}">Verified Callers</a> · <a href="https://token.raidhive.xyz">$RHIVE token</a>`,
     "",
     `Announcements: our Telegram channel ${announcementsChannelLink()}.`,
     "This bot is for <b>private support</b> only.",

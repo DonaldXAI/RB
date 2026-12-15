@@ -50,7 +50,7 @@ If the bot feels slow or silent after idle time, check `last_error_message` abov
 
 ## Flow
 
-1. `/start` → category keyboard (15 topics, one button per row).
+1. `/start` → category keyboard (**17** topics, one button per row). Includes **Verified Callers**, **$RHIVE token & buybacks**, and bounty perks.
 2. User picks category → prompt + **← Back to topics**; user sends one detailed message.
 3. Ticket stored in `support_tickets`; copy sent to `ADMIN_TELEGRAM_CHAT_ID`.
 4. User gets short ticket id; `/start` opens a new topic.
@@ -76,3 +76,9 @@ Close the thread when done:
 ```
 
 Help: `/supporthelp`
+
+## Support categories (code: `src/lib/telegramSupportCategories.ts`)
+
+Account & login · Wallet & payouts · Change payout wallet · Eligibility / verified · **$RHIVE perks (bounties)** · **$RHIVE token & buybacks** · **Verified Callers** · Bounties & submissions · Founder / launch · Early Adopters · Bug / error · Security · Partnership / BD · Press / media · Ads & banners · Suggestions · Other
+
+No SQL migration when adding categories (`support_tickets.category` is free text).
