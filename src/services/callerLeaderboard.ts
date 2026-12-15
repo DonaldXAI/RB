@@ -36,11 +36,11 @@ async function loadAllTimeLeaderboard(): Promise<ReturnType<typeof mapCallerRow>
   const row = await supabase
     .from("caller_stats")
     .select("*, callers!inner(*)")
-    .order("rank", { ascending: true, nullsFirst: false })
+    .order("alpha_score", { ascending: false, nullsFirst: false })
     .limit(150);
   if (row.error) throwDb(row.error, "load caller leaderboard");
 
-  return (row.data ?? [])
+  const entries = (row.data ?? [])
     .map((r) => {
       const caller = r.callers as Record<string, unknown>;
       if (!includeDemoRows() && caller.is_demo === true) return null;
@@ -48,9 +48,24 @@ async function loadAllTimeLeaderboard(): Promise<ReturnType<typeof mapCallerRow>
       const stats = r as Record<string, unknown>;
       const qualityCalls = Number(stats.quality_calls ?? 0);
       if (!callerMeetsRankGate(qualityCalls)) return null;
-      return mapCallerRow(caller, stats);
+      const mapped = mapCallerRow(caller, stats);
+      const rank = stats.rank as number | null;
+      return {
+        ...mapped,
+        stats: mapped.stats
+          ? {
+              ...mapped.stats,
+              rank: typeof rank === "number" ? rank : null,
+            }
+          : null,
+      };
     })
     .filter(Boolean) as ReturnType<typeof mapCallerRow>[];
+
+  if (entries.length) return entries;
+
+  // Rank column may be stale empty after migrations — derive from qualifying calls in-window.
+  return loadPeriodLeaderboard("30d");
 }
 
 async function loadPeriodLeaderboard(period: LeaderboardPeriodId): Promise<ReturnType<typeof mapCallerRow>[]> {
@@ -62,6 +77,8 @@ async function loadPeriodLeaderboard(period: LeaderboardPeriodId): Promise<Retur
     )
     .eq("moderation_status", "published")
     .eq("quality_passed", true)
+    .neq("tracking_status", "untracked")
+    .gte("entry_mc", 5000)
     .eq("is_demo", false);
 
   if (cutoff) query = query.gte("called_at", cutoff);

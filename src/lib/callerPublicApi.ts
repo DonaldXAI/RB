@@ -1,5 +1,6 @@
 import { config } from "../config.js";
 import { resolveCallerAvatarUrl } from "./callerAvatar.js";
+import { entryLooksUnpriced, isUntrackedTrackingStatus } from "./callerUntracked.js";
 import { CALLER_PRICE_TRACKING_NOTE, dexscreenerChartUrl } from "../services/callerPriceTracker.js";
 
 export function includeDemoRows(): boolean {
@@ -56,7 +57,7 @@ export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string
 export function isPublicCallerCallRow(row: Record<string, unknown>): boolean {
   if (row.moderation_status !== "published") return false;
   if (row.is_demo === true) return false;
-  if (row.tracking_status === "untracked") return false;
+  if (entryLooksUnpriced(Number(row.entry_mc))) return false;
   return true;
 }
 
@@ -67,17 +68,22 @@ export function mapCallRow(
   const calledAt = new Date(row.called_at as string);
   const ageMs = Date.now() - calledAt.getTime();
   const locked = !options.alphaPro && ageMs < options.feedDelayMs;
-  const entryMc = Number(row.entry_mc);
-  const peakMc = Number(row.peak_mc);
-  const currentMc = Number(row.current_mc);
-  const peakMultiple = entryMc > 0 ? peakMc / entryMc : 0;
+  const storedEntryMc = Number(row.entry_mc);
+  const storedPeakMc = Number(row.peak_mc);
+  const storedCurrentMc = Number(row.current_mc);
+  const priceUnavailable = isUntrackedTrackingStatus(row.tracking_status as string);
+  const entryMc = priceUnavailable ? null : storedEntryMc;
+  const peakMc = priceUnavailable ? null : storedPeakMc;
+  const currentMc = priceUnavailable ? null : storedCurrentMc;
+  const peakMultiple =
+    priceUnavailable || !(storedEntryMc > 0) ? null : storedPeakMc / storedEntryMc;
   const tokenCa = row.token_ca as string;
   const pairAddress = (row.pair_address as string | null) ?? null;
   const mint = config.RHIVE_MINT_ADDRESS;
   const winEligibleSinceRaw = row.win_eligible_since as string | null | undefined;
   const winEligibleSince = winEligibleSinceRaw ? new Date(winEligibleSinceRaw).toISOString() : null;
   const sustainMin = config.CALLER_WIN_SUSTAIN_MINUTES;
-  const peakMeetsWin = entryMc > 0 && peakMc >= entryMc * 2;
+  const peakMeetsWin = !priceUnavailable && storedEntryMc > 0 && storedPeakMc >= storedEntryMc * 2;
   const sustainedForWin =
     row.is_win === true ||
     (peakMeetsWin &&
@@ -94,7 +100,9 @@ export function mapCallRow(
     entryMc: locked ? null : entryMc,
     peakMc: locked ? null : peakMc,
     currentMc: locked ? null : currentMc,
-    peakMultiple: locked ? null : Number(peakMultiple.toFixed(2)),
+    peakMultiple:
+      locked || peakMultiple === null ? null : Number(peakMultiple.toFixed(2)),
+    priceUnavailable: priceUnavailable && !locked,
     isWin: row.is_win === true,
     winEligibleSince: locked ? null : winEligibleSince,
     winAudit: locked
@@ -102,7 +110,7 @@ export function mapCallRow(
       : {
           requiredPeakMultiple: 2,
           sustainMinutes: sustainMin,
-          peakMultiple: Number(peakMultiple.toFixed(2)),
+          peakMultiple: peakMultiple === null ? 0 : Number(peakMultiple.toFixed(2)),
           peakMeetsThreshold: peakMeetsWin,
           sustainedForWin,
           chartSustainUsed: peakMeetsWin && sustainedForWin,
@@ -111,7 +119,7 @@ export function mapCallRow(
         },
     isRug: row.is_rug === true,
     isHighRisk: row.is_high_risk === true,
-    qualityPassed: row.quality_passed === true,
+    qualityPassed: row.quality_passed === true && !priceUnavailable,
     moderationStatus: row.moderation_status as string,
     trackingStatus: row.tracking_status as string,
     feedLocked: locked,
@@ -122,7 +130,10 @@ export function mapCallRow(
           poolAddress: pairAddress,
           poolSide: "base" as const,
           selectionRule: "max_liquidity_base" as const,
-          note: CALLER_PRICE_TRACKING_NOTE,
+          note: priceUnavailable
+            ? "No qualified AMM pool for this mint right now — call is listed without entry/peak MC."
+            : CALLER_PRICE_TRACKING_NOTE,
+          verified: !priceUnavailable,
         },
     jupiterSwapUrl: locked ? null : jupiterSwapUrl(tokenCa),
     rhiveJupiterUrl: jupiterSwapUrl(mint ?? null),
