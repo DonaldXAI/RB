@@ -1,9 +1,10 @@
 import { config } from "./config.js";
 
+/** Browser origins allowed to call the Render API (production only). */
 export const PRODUCTION_ORIGINS = [
   "https://raidhive.xyz",
   "https://www.raidhive.xyz",
-  "https://raidhive.lovable.app",
+  "https://token.raidhive.xyz",
 ] as const;
 
 /** Browsers preflight these on cross-origin admin + authenticated API calls. */
