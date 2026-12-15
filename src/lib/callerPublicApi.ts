@@ -1,4 +1,5 @@
 import { config } from "../config.js";
+import { resolveCallerAvatarUrl } from "./callerAvatar.js";
 
 export function includeDemoRows(): boolean {
   return config.CALLERS_SHOW_DEMO === true;
@@ -10,16 +11,25 @@ export function jupiterSwapUrl(mint: string | null): string | null {
 }
 
 export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string, unknown> | null) {
+  const handle = row.handle as string;
+  const profileId = (row.profile_id as string | null) ?? null;
+  const claimedAt = row.claimed_at as string | null | undefined;
+  const claimed = Boolean(profileId && claimedAt);
   return {
     id: row.id as string,
-    handle: row.handle as string,
-    displayName: (row.display_name as string | null) ?? (row.handle as string),
+    handle,
+    displayName: (row.display_name as string | null) ?? handle,
     platform: row.platform as string,
-    avatarUrl: (row.avatar_url as string | null) ?? null,
+    avatarUrl: resolveCallerAvatarUrl(handle, (row.avatar_url as string | null) ?? null),
     profileUrl: (row.profile_url as string | null) ?? null,
     rhiveVerified: row.is_rhive_verified === true,
     identityVerified: row.is_identity_verified === true,
-    bio: (row.bio as string | null) ?? null,
+    claimed,
+    listingSource: claimed ? "claimed" : "tracked",
+    profileLabel: claimed
+      ? null
+      : "Tracked from public X posts, unclaimed",
+    bio: claimed ? ((row.bio as string | null) ?? null) : null,
     stats: stats
       ? {
           totalCalls: stats.total_calls as number,

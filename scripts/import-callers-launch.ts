@@ -200,7 +200,17 @@ async function main(): Promise<void> {
     callerByHandle.set(h, c);
   }
 
-  const calls = callRows
+  type RawCall = {
+    handle: string;
+    postId: string;
+    postUrl: string;
+    calledAt: string;
+    ca: string;
+    symbol: string | null;
+    name: string | null;
+  };
+  const byPost = new Map<string, RawCall>();
+  const rawCalls: RawCall[] = callRows
     .map((r) => ({
       handle: normalizeHandle(r.handle ?? ""),
       postId: r.post_id ?? "",
@@ -211,6 +221,18 @@ async function main(): Promise<void> {
       name: r.token_name?.trim() || null,
     }))
     .filter((r) => r.handle && r.postUrl && r.calledAt && r.ca);
+
+  for (const row of rawCalls) {
+    const existing = byPost.get(row.postUrl);
+    if (!existing) {
+      byPost.set(row.postUrl, row);
+      continue;
+    }
+    const preferRow =
+      row.ca.toLowerCase().endsWith("pump") && !existing.ca.toLowerCase().endsWith("pump") ? row : existing;
+    byPost.set(row.postUrl, preferRow);
+  }
+  const calls = [...byPost.values()];
 
   const uniqueCas = [...new Set(calls.map((c) => c.ca))];
   const dexMap = await fetchDexScreenerTokensBatch(uniqueCas);
@@ -230,10 +252,9 @@ async function main(): Promise<void> {
     const meta = callerByHandle.get(handle);
     const displayName = meta?.display_name ?? handle;
     const profileUrl = meta?.profile_url ?? `https://x.com/${handle}`;
-    const bio = meta?.style_note?.slice(0, 500) ?? null;
     lines.push(
       `insert into public.callers (handle, display_name, platform, profile_url, bio, is_demo, is_rhive_verified, is_identity_verified)`,
-      `values (${sqlLiteral(handle)}, ${sqlLiteral(displayName)}, 'x', ${sqlLiteral(profileUrl)}, ${sqlLiteral(bio)}, false, false, false)`,
+      `values (${sqlLiteral(handle)}, ${sqlLiteral(displayName)}, 'x', ${sqlLiteral(profileUrl)}, null, false, false, false)`,
       `on conflict (handle) do update set`,
       `  display_name = excluded.display_name,`,
       `  profile_url = excluded.profile_url,`,

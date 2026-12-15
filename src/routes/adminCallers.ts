@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { config, HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { refreshAllCallerRanksDb, refreshCallerStatsDb } from "../services/callerAnalytics.js";
+import { reconcileCallerCallPrices } from "../services/callerCallTracking.js";
 import { bondEscrowCanSign, forfeitCallerBond, returnCallerBondToWallet } from "../services/rhiveBondEscrow.js";
 
 const router = Router();
@@ -91,6 +92,23 @@ router.post("/calls/:callId/reject", async (req, res, next) => {
     }
 
     res.json({ ok: true, callId, bond: bondResult });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/reconcile-prices", async (req, res, next) => {
+  try {
+    const body = parseBody(
+      z
+        .object({
+          maxAgeDays: z.coerce.number().int().min(1).max(365).optional(),
+        })
+        .strict(),
+      req.body ?? {},
+    );
+    const result = await reconcileCallerCallPrices({ maxAgeDays: body.maxAgeDays ?? 90 });
+    res.json({ ok: true, ...result });
   } catch (error) {
     next(error);
   }

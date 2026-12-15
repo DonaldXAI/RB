@@ -97,6 +97,7 @@ export const ROUTE_MANIFEST = [
   "POST /api/callers/calls",
   "POST /api/callers/claim",
   "POST /api/callers/reports",
+  "POST /api/admin/callers/reconcile-prices",
   "GET /api/admin/callers/calls/pending",
   "POST /api/admin/callers/calls/:callId/approve",
   "POST /api/admin/callers/calls/:callId/reject",
