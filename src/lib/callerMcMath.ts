@@ -49,8 +49,8 @@ export function mergeMcTracking(input: {
     if (currentMc > 0) entryMc = currentMc;
   }
 
-  const estimatedPeak = estimatePeakMcFromDexWindows(currentMc, input.calledAt, input.priceChange);
-  const peakMc = Math.max(input.storedPeak, currentMc, estimatedPeak, entryMc);
+  // Do not inflate peak from Dex % windows (single-tick spikes). Cron raises peak via chart backfill.
+  const peakMc = Math.max(input.storedPeak, currentMc, entryMc);
 
   return { entryMc, peakMc, currentMc };
 }

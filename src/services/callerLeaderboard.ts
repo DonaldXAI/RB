@@ -1,5 +1,6 @@
 import { supabase, throwDb } from "../config.js";
 import { includeDemoRows, mapCallerRow } from "../lib/callerPublicApi.js";
+import { callerMeetsRankGate } from "../lib/callerRankGates.js";
 import {
   aggregateLeaderboardFromCalls,
   leaderboardPeriodCutoffIso,
@@ -44,7 +45,10 @@ async function loadAllTimeLeaderboard(): Promise<ReturnType<typeof mapCallerRow>
       const caller = r.callers as Record<string, unknown>;
       if (!includeDemoRows() && caller.is_demo === true) return null;
       if (caller.is_hidden === true) return null;
-      return mapCallerRow(caller, r as Record<string, unknown>);
+      const stats = r as Record<string, unknown>;
+      const qualityCalls = Number(stats.quality_calls ?? 0);
+      if (!callerMeetsRankGate(qualityCalls)) return null;
+      return mapCallerRow(caller, stats);
     })
     .filter(Boolean) as ReturnType<typeof mapCallerRow>[];
 }

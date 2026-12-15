@@ -36,8 +36,10 @@ export function isValidSolanaMint(ca: string): boolean {
 
 function pickMarketCapUsd(pair: DexPair | undefined): number | null {
   if (!pair) return null;
-  const mc = pair.marketCap ?? pair.fdv;
+  const mc = pair.marketCap;
   if (typeof mc === "number" && Number.isFinite(mc) && mc > 0) return mc;
+  const fdv = pair.fdv;
+  if (typeof fdv === "number" && Number.isFinite(fdv) && fdv > 0) return fdv;
   return null;
 }
 
@@ -65,25 +67,31 @@ function tokenMetaForMint(pair: DexPair, tokenCa: string): { symbol: string | nu
   return { symbol: null, name: null };
 }
 
-/** Only pairs where `tokenCa` is base or quote — never another token's pool. */
+/**
+ * Highest-liquidity Solana pool where `tokenCa` is the **base** token (not quote).
+ * Dex `marketCap` on that pair refers to the base asset.
+ */
 export function bestSolanaPairForMint(pairs: DexPair[] | undefined, tokenCa: string): DexPair | undefined {
   if (!pairs?.length) return undefined;
   const ca = tokenCa.trim();
   const sol = pairs.filter((p) => p.chainId === "solana" || !p.chainId);
   const list = sol.length ? sol : pairs;
-  const matching = list.filter((p) => p.baseToken?.address === ca || p.quoteToken?.address === ca);
-  if (!matching.length) return undefined;
-  return matching.sort((a, b) => {
-    const mcA = pickMarketCapUsd(a) ?? 0;
-    const mcB = pickMarketCapUsd(b) ?? 0;
-    if (mcB !== mcA) return mcB - mcA;
-    return (pickLiquidityUsd(b) ?? 0) - (pickLiquidityUsd(a) ?? 0);
+  const minPoolLiq = config.CALLER_MIN_POOL_LIQUIDITY_USD;
+  const basePairs = list.filter(
+    (p) => p.baseToken?.address === ca && (pickLiquidityUsd(p) ?? 0) >= minPoolLiq,
+  );
+  if (!basePairs.length) return undefined;
+  return basePairs.sort((a, b) => {
+    const liqA = pickLiquidityUsd(a) ?? 0;
+    const liqB = pickLiquidityUsd(b) ?? 0;
+    if (liqB !== liqA) return liqB - liqA;
+    return (pickMarketCapUsd(b) ?? 0) - (pickMarketCapUsd(a) ?? 0);
   })[0];
 }
 
 function mapPair(ca: string, pair: DexPair | undefined): DexScreenerTokenSnapshot | null {
   if (!pair) return null;
-  if (pair.baseToken?.address !== ca && pair.quoteToken?.address !== ca) return null;
+  if (pair.baseToken?.address !== ca) return null;
   const marketCapUsd = pickMarketCapUsd(pair);
   if (marketCapUsd === null) return null;
   const meta = tokenMetaForMint(pair, ca);
@@ -132,7 +140,16 @@ export async function fetchDexScreenerToken(tokenCa: string): Promise<DexScreene
   const pairs = await fetchPairsForMint(ca);
   const pair = bestSolanaPairForMint(pairs, ca);
   const mapped = mapPair(ca, pair);
-  if (!mapped) throw new HttpError(404, "No market cap data for this token on DexScreener");
+  if (!mapped) {
+    const hasBase = (pairs ?? []).some((p) => p.baseToken?.address === ca);
+    if (!hasBase && (pairs ?? []).some((p) => p.quoteToken?.address === ca)) {
+      throw new HttpError(
+        404,
+        "This token only appears as a quote asset on DexScreener — no base-side pool to price it safely",
+      );
+    }
+    throw new HttpError(404, "No market cap on a base-side pool for this token on DexScreener");
+  }
   return mapped;
 }
 

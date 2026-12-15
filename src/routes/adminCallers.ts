@@ -3,6 +3,7 @@ import { z } from "zod";
 import { config, HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { refreshAllCallerRanksDb, refreshCallerStatsDb } from "../services/callerAnalytics.js";
 import { reconcileCallerCallPrices } from "../services/callerCallTracking.js";
+import { resolveMcForNewCallerCall } from "../services/callerPriceTracker.js";
 import { bondEscrowCanSign, forfeitCallerBond, returnCallerBondToWallet } from "../services/rhiveBondEscrow.js";
 
 const router = Router();
@@ -38,9 +39,27 @@ router.post("/calls/:callId/approve", async (req, res, next) => {
     const profileId = call.submitted_by_profile_id as string | null;
     const wallet = await submitterWallet(profileId);
 
+    const tokenCa = call.token_ca as string;
+    const calledAt = new Date(call.called_at as string);
+    const priced = await resolveMcForNewCallerCall({ tokenCa, calledAt });
+
     const patch = await supabase
       .from("caller_calls")
-      .update({ moderation_status: "published", tracking_status: "tracking" })
+      .update({
+        moderation_status: "published",
+        tracking_status: "tracking",
+        token_symbol: priced.snapshot.symbol,
+        token_name: priced.snapshot.name,
+        pair_address: priced.snapshot.pairAddress,
+        entry_mc: priced.entryMc,
+        peak_mc: priced.peakMc,
+        current_mc: priced.currentMc,
+        entry_liquidity_usd: priced.snapshot.liquidityUsd,
+        quality_passed: priced.quality.qualityPassed,
+        is_high_risk: priced.quality.isHighRisk,
+        win_eligible_since: priced.winEligibleSinceIso,
+        is_win: priced.sustained2xWin,
+      })
       .eq("id", callId);
     if (patch.error) throwDb(patch.error, "approve caller call");
 
@@ -103,11 +122,15 @@ router.post("/reconcile-prices", async (req, res, next) => {
       z
         .object({
           maxAgeDays: z.coerce.number().int().min(1).max(365).optional(),
+          repairPoolMc: z.boolean().optional(),
         })
         .strict(),
       req.body ?? {},
     );
-    const result = await reconcileCallerCallPrices({ maxAgeDays: body.maxAgeDays ?? 90 });
+    const result = await reconcileCallerCallPrices({
+      maxAgeDays: body.maxAgeDays ?? 90,
+      repairPoolMc: body.repairPoolMc === true,
+    });
     res.json({ ok: true, ...result });
   } catch (error) {
     next(error);

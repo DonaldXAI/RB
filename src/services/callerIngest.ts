@@ -3,7 +3,8 @@ import { config, HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { normalizeXUsername, requireProfileWallet } from "../lib/callerAlpha.js";
 import { refreshAllCallerRanksDb, refreshCallerStatsDb } from "./callerAnalytics.js";
 import { notifyCallerAdmin } from "./callerAdminNotify.js";
-import { evaluateDexQuality, fetchDexScreenerToken, isValidSolanaMint } from "./dexscreener.js";
+import { isValidSolanaMint } from "./dexscreener.js";
+import { resolveMcForNewCallerCall } from "./callerPriceTracker.js";
 import { getRhiveMintDecimals } from "./rhiveMintMeta.js";
 import { bondEscrowCanSign, returnCallerBondToWallet } from "./rhiveBondEscrow.js";
 import { verifySplMintCredit } from "./rhiveSplTransfer.js";
@@ -93,10 +94,11 @@ export async function ingestCallerCall(profileId: string, body: unknown) {
   const profileX = normalizeXUsername(profile.data?.x_username as string | null);
   const xMatch = input.platform === "x" && profileX !== null && profileX === handle;
 
-  const dex = await fetchDexScreenerToken(tokenCa);
-  const quality = evaluateDexQuality(dex);
   const calledAt = input.called_at ? new Date(input.called_at) : new Date();
   if (Number.isNaN(calledAt.getTime())) throw new HttpError(400, "Invalid called_at");
+  const priced = await resolveMcForNewCallerCall({ tokenCa, calledAt });
+  const dex = priced.snapshot;
+  const quality = priced.quality;
 
   const moderationStatus = xMatch ? "published" : "pending";
 
@@ -136,10 +138,10 @@ export async function ingestCallerCall(profileId: string, body: unknown) {
       post_url: input.post_url,
       called_at: calledAt.toISOString(),
       pair_address: dex.pairAddress,
-      entry_mc: dex.marketCapUsd,
+      entry_mc: priced.entryMc,
       entry_liquidity_usd: dex.liquidityUsd,
-      peak_mc: dex.marketCapUsd,
-      current_mc: dex.marketCapUsd,
+      peak_mc: priced.peakMc,
+      current_mc: priced.currentMc,
       quality_passed: quality.qualityPassed,
       is_high_risk: quality.isHighRisk,
       moderation_status: moderationStatus,
@@ -148,6 +150,8 @@ export async function ingestCallerCall(profileId: string, body: unknown) {
       bond_amount_ui: bondCheck.receivedUi ?? config.RHIVE_CALLER_SUBMIT_BOND_TOKENS,
       bond_status: "locked",
       is_demo: false,
+      is_win: priced.sustained2xWin && !priced.quality.isHighRisk,
+      win_eligible_since: priced.winEligibleSinceIso,
     })
     .select("id")
     .single();

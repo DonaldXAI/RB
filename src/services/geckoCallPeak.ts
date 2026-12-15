@@ -1,9 +1,19 @@
+import { config } from "../config.js";
 import { isValidSolanaMint } from "./dexscreener.js";
 
 const GECKO_BASE = "https://api.geckoterminal.com/api/v2";
 const GECKO_HEADERS = { Accept: "application/json;version=20230302" };
 
 type OhlcvCandle = [number, number, number, number, number, number];
+
+export type GeckoMcBounds = {
+  entryMc: number | null;
+  peakMc: number | null;
+  /** Close price held >= 2× entry for at least one full 5m candle on the tracked pool. */
+  sustained2xWin: boolean;
+  /** ISO timestamp when 2× sustain was first seen on chart (if any). */
+  winEligibleSinceIso: string | null;
+};
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -52,33 +62,38 @@ async function fetchOhlcvList(
   return body?.data?.attributes?.ohlcv_list ?? [];
 }
 
-/**
- * Estimate peak MC since `calledAt` using GeckoTerminal OHLCV highs on the Dex pool.
- * Assumes MC scales with token USD price (fixed supply over the window).
- */
-export async function estimatePeakMcFromGeckoSinceCall(input: {
+function mcFromPrice(priceUsd: number, currentMc: number, currentPriceUsd: number): number {
+  return currentMc * (priceUsd / currentPriceUsd);
+}
+
+function clampPeakMc(entryMc: number, peakMc: number): number {
+  if (!(entryMc > 0) || !(peakMc > 0)) return peakMc;
+  const cap = entryMc * config.CALLER_MAX_PEAK_MULTIPLE;
+  return Math.min(peakMc, cap);
+}
+
+type CandleUsd = { ts: number; open: number; high: number; close: number };
+
+async function loadCandlesSinceCall(input: {
   tokenCa: string;
   calledAt: Date;
-  currentMc: number;
-  currentPriceUsd: number;
   pairAddress?: string | null;
-}): Promise<number | null> {
+}): Promise<CandleUsd[] | null> {
   const ca = input.tokenCa.trim();
-  if (!isValidSolanaMint(ca) || !(input.currentMc > 0) || !(input.currentPriceUsd > 0)) {
-    return null;
-  }
+  if (!isValidSolanaMint(ca)) return null;
 
   const pool = await resolvePoolAddress(ca, input.pairAddress ?? null);
   if (!pool) return null;
 
   const calledUnix = Math.floor(input.calledAt.getTime() / 1000);
   const ageHours = (Date.now() - input.calledAt.getTime()) / 3_600_000;
-  const timeframe = ageHours <= 72 ? "minute" : "hour";
+  const timeframe = ageHours <= 120 ? "minute" : "hour";
   const aggregate = timeframe === "minute" ? 5 : 1;
 
-  let maxHigh = 0;
+  const since: CandleUsd[] = [];
   let before: number | undefined;
-  for (let page = 0; page < 8; page += 1) {
+
+  for (let page = 0; page < 10; page += 1) {
     await sleep(page > 0 ? 120 : 0);
     const candles = await fetchOhlcvList(pool, timeframe, aggregate, before);
     if (!candles.length) break;
@@ -86,10 +101,14 @@ export async function estimatePeakMcFromGeckoSinceCall(input: {
     let oldest = Number.POSITIVE_INFINITY;
     for (const c of candles) {
       const ts = c[0];
+      const open = c[1];
       const high = c[2];
-      if (ts < calledUnix) continue;
-      if (typeof high === "number" && high > maxHigh) maxHigh = high;
+      const close = c[4];
       oldest = Math.min(oldest, ts);
+      if (ts < calledUnix) continue;
+      if (open > 0 && high > 0 && close > 0) {
+        since.push({ ts, open, high, close });
+      }
     }
 
     if (oldest <= calledUnix) break;
@@ -97,11 +116,85 @@ export async function estimatePeakMcFromGeckoSinceCall(input: {
     before = oldest;
   }
 
-  if (!(maxHigh > 0)) return null;
+  since.sort((a, b) => a.ts - b.ts);
+  return since.length ? since : null;
+}
 
-  const peakMc = input.currentMc * (maxHigh / input.currentPriceUsd);
-  if (!Number.isFinite(peakMc) || peakMc <= 0) return null;
-  return peakMc;
+function analyzeCandles(candles: CandleUsd[], entryPriceUsd: number): {
+  peakPriceUsd: number;
+  sustained2xWin: boolean;
+  winEligibleSinceIso: string | null;
+} {
+  const doubleThreshold = entryPriceUsd * 2;
+  let peakClose = 0;
+  let peakSustainedHigh = 0;
+
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i]!;
+    peakClose = Math.max(peakClose, c.close);
+
+    const next = candles[i + 1];
+    const wickOk =
+      c.high <= c.close * 1.15 ||
+      (next !== undefined && next.close >= c.high * 0.45);
+    if (wickOk && c.high > peakSustainedHigh) peakSustainedHigh = c.high;
+
+    if (c.close >= doubleThreshold) {
+      return {
+        peakPriceUsd: Math.max(peakClose, peakSustainedHigh),
+        sustained2xWin: true,
+        winEligibleSinceIso: new Date(c.ts * 1000).toISOString(),
+      };
+    }
+  }
+
+  return {
+    peakPriceUsd: Math.max(peakClose, peakSustainedHigh),
+    sustained2xWin: false,
+    winEligibleSinceIso: null,
+  };
+}
+
+/** Entry = OHLCV open at post time; peak = sustained closes/wicks; win if 5m close ≥ 2× entry. */
+export async function estimateMcBoundsFromGecko(input: {
+  tokenCa: string;
+  calledAt: Date;
+  currentMc: number;
+  currentPriceUsd: number;
+  pairAddress?: string | null;
+}): Promise<GeckoMcBounds> {
+  const empty: GeckoMcBounds = {
+    entryMc: null,
+    peakMc: null,
+    sustained2xWin: false,
+    winEligibleSinceIso: null,
+  };
+  if (!(input.currentMc > 0) || !(input.currentPriceUsd > 0)) return empty;
+
+  const candles = await loadCandlesSinceCall(input);
+  if (!candles?.length) return empty;
+
+  const entryPriceUsd = candles[0]!.open;
+  const { peakPriceUsd, sustained2xWin, winEligibleSinceIso } = analyzeCandles(candles, entryPriceUsd);
+
+  let entryMc = mcFromPrice(entryPriceUsd, input.currentMc, input.currentPriceUsd);
+  let peakMc = mcFromPrice(peakPriceUsd, input.currentMc, input.currentPriceUsd);
+  entryMc = clampPeakMc(entryMc, entryMc);
+  peakMc = clampPeakMc(entryMc, peakMc);
+  peakMc = Math.max(peakMc, entryMc);
+
+  return { entryMc, peakMc, sustained2xWin, winEligibleSinceIso };
+}
+
+export async function estimatePeakMcFromGeckoSinceCall(input: {
+  tokenCa: string;
+  calledAt: Date;
+  currentMc: number;
+  currentPriceUsd: number;
+  pairAddress?: string | null;
+}): Promise<number | null> {
+  const bounds = await estimateMcBoundsFromGecko(input);
+  return bounds.peakMc;
 }
 
 export function callNeedsGeckoPeakBackfill(input: {
@@ -110,15 +203,8 @@ export function callNeedsGeckoPeakBackfill(input: {
   currentMc: number;
   calledAt: Date;
 }): boolean {
-  const entry = input.entryMc;
-  const peak = input.peakMc;
-  const current = input.currentMc;
-  if (!(entry >= 250)) return false;
   const ageMin = (Date.now() - input.calledAt.getTime()) / 60_000;
-  if (ageMin < 30) return false;
-
-  const flatVsEntry = peak <= entry * 1.02;
-  const flatVsCurrent = peak <= current * 1.02;
-  const neverHitWin = peak < entry * 1.95;
-  return (flatVsEntry && flatVsCurrent) || (neverHitWin && flatVsEntry);
+  return ageMin >= 15;
 }
+
+export const RECALC_SYMBOLS = new Set(["LAURA", "BEAT", "LUCI", "NOVA"]);

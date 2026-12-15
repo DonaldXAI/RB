@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import { resolveCallerAvatarUrl } from "./callerAvatar.js";
-import { shouldShowCallPublicly } from "./callerMcMath.js";
+import { CALLER_PRICE_TRACKING_NOTE, dexscreenerChartUrl } from "../services/callerPriceTracker.js";
 
 export function includeDemoRows(): boolean {
   return config.CALLERS_SHOW_DEMO === true;
@@ -37,8 +37,10 @@ export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string
           const winRate = Number(stats.win_rate);
           const avgPeak = Number(stats.avg_peak_multiple);
           const hasQualityStats = winRate > 0 || avgPeak > 0.01;
+          const qualityCalls = stats.quality_calls as number | undefined;
           return {
             totalCalls,
+            qualifyingCalls: typeof qualityCalls === "number" ? qualityCalls : totalCalls,
             winRate,
             avgPeakMultiple: hasQualityStats ? avgPeak : null,
             rugRate: Number(stats.rug_rate),
@@ -54,9 +56,7 @@ export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string
 export function isPublicCallerCallRow(row: Record<string, unknown>): boolean {
   if (row.moderation_status !== "published") return false;
   if (row.is_demo === true) return false;
-  const entryMc = Number(row.entry_mc);
-  const currentMc = Number(row.current_mc);
-  return shouldShowCallPublicly(entryMc, currentMc);
+  return true;
 }
 
 export function mapCallRow(
@@ -71,7 +71,17 @@ export function mapCallRow(
   const currentMc = Number(row.current_mc);
   const peakMultiple = entryMc > 0 ? peakMc / entryMc : 0;
   const tokenCa = row.token_ca as string;
+  const pairAddress = (row.pair_address as string | null) ?? null;
   const mint = config.RHIVE_MINT_ADDRESS;
+  const winEligibleSinceRaw = row.win_eligible_since as string | null | undefined;
+  const winEligibleSince = winEligibleSinceRaw ? new Date(winEligibleSinceRaw).toISOString() : null;
+  const sustainMin = config.CALLER_WIN_SUSTAIN_MINUTES;
+  const peakMeetsWin = entryMc > 0 && peakMc >= entryMc * 2;
+  const sustainedForWin =
+    row.is_win === true ||
+    (peakMeetsWin &&
+      winEligibleSince !== null &&
+      Date.now() - new Date(winEligibleSince).getTime() >= sustainMin * 60_000);
   return {
     id: row.id as string,
     callerId: row.caller_id as string,
@@ -85,13 +95,34 @@ export function mapCallRow(
     currentMc: locked ? null : currentMc,
     peakMultiple: locked ? null : Number(peakMultiple.toFixed(2)),
     isWin: row.is_win === true,
+    winEligibleSince: locked ? null : winEligibleSince,
+    winAudit: locked
+      ? null
+      : {
+          requiredPeakMultiple: 2,
+          sustainMinutes: sustainMin,
+          peakMultiple: Number(peakMultiple.toFixed(2)),
+          peakMeetsThreshold: peakMeetsWin,
+          sustainedForWin,
+          chartSustainUsed: peakMeetsWin && sustainedForWin,
+          mcSeriesPublic: false,
+          note: "Win requires a 5m chart close ≥ 2× entry on the tracked base pool. Stored winEligibleSince comes from that candle when available.",
+        },
     isRug: row.is_rug === true,
     isHighRisk: row.is_high_risk === true,
     qualityPassed: row.quality_passed === true,
     moderationStatus: row.moderation_status as string,
     trackingStatus: row.tracking_status as string,
     feedLocked: locked,
-    dexscreenerUrl: locked ? null : `https://dexscreener.com/solana/${tokenCa}`,
+    dexscreenerUrl: locked ? null : dexscreenerChartUrl(tokenCa, pairAddress),
+    priceTracking: locked
+      ? null
+      : {
+          poolAddress: pairAddress,
+          poolSide: "base" as const,
+          selectionRule: "max_liquidity_base" as const,
+          note: CALLER_PRICE_TRACKING_NOTE,
+        },
     jupiterSwapUrl: locked ? null : jupiterSwapUrl(tokenCa),
     rhiveJupiterUrl: jupiterSwapUrl(mint ?? null),
   };

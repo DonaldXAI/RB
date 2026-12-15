@@ -71,3 +71,9 @@ Rows use `is_demo = false`, `moderation_status = published`, `bond_status = retu
 **Price reconcile:** cron every 5m (90-day window) or `POST /api/admin/callers/reconcile-prices` (SIWS) / `npm run reconcile:caller-prices` locally.
 
 Public caller fields: `claimed`, `listingSource` (`tracked` | `claimed`), `profileLabel` (unclaimed copy), `avatarUrl` (stored or `unavatar.io/x/{handle}`). Unclaimed bios are not exposed.
+
+`GET /config` also returns `minQualityCallsForRank` (default **2** quality-passed calls before a caller gets a leaderboard rank).
+
+Each call includes `winEligibleSince` (when peak first reached 2× entry) and `winAudit`: `{ requiredPeakMultiple, sustainMinutes, peakMultiple, peakMeetsThreshold, sustainedForWin, mcSeriesPublic: false, note }`. **V1 does not store minute-by-minute MC**; sustain is evaluated at reconcile/cron (see `winSustainMinutes`).
+
+Dex MC uses the **highest-liquidity pool where the mint is the base token** (not quote).

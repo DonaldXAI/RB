@@ -60,17 +60,18 @@ function bestSolanaPair(pairs: DexPair[] | undefined, tokenCa: string): DexPair 
   if (!pairs?.length) return undefined;
   const sol = pairs.filter((p) => p.chainId === "solana" || !p.chainId);
   const list = sol.length ? sol : pairs;
-  const exact = list.filter((p) => p.baseToken?.address === tokenCa);
-  const pool = exact.length ? exact : list;
-  return pool.sort((a, b) => (pickLiquidityUsd(b) ?? 0) - (pickLiquidityUsd(a) ?? 0))[0];
+  const basePairs = list.filter((p) => p.baseToken?.address === tokenCa);
+  if (!basePairs.length) return undefined;
+  return basePairs.sort((a, b) => (pickLiquidityUsd(b) ?? 0) - (pickLiquidityUsd(a) ?? 0))[0];
 }
 
 function mapPair(ca: string, pair: DexPair | undefined): DexSnap | null {
+  if (!pair || pair.baseToken?.address !== ca) return null;
   const marketCapUsd = pickMarketCapUsd(pair);
   if (marketCapUsd === null) return null;
   return {
-    symbol: pair?.baseToken?.symbol ?? null,
-    name: pair?.baseToken?.name ?? null,
+    symbol: pair.baseToken?.symbol ?? null,
+    name: pair.baseToken?.name ?? null,
     marketCapUsd,
     liquidityUsd: pickLiquidityUsd(pair),
     pairAddress: pair?.pairAddress ?? null,

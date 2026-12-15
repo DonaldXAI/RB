@@ -63,9 +63,15 @@ const EnvSchema = z.object({
   /** Base58-encoded secret key for bond escrow (hot wallet). Not named *PRIVATE_KEY* (keyless env guard). */
   RHIVE_CALLER_BOND_ESCROW_SIGNER: z.string().min(32).optional(),
   CALLER_MIN_LIQUIDITY_USD: z.coerce.number().nonnegative().default(10_000),
+  /** Pools below this USD liquidity are ignored for MC (avoids $0.03 puddles). */
+  CALLER_MIN_POOL_LIQUIDITY_USD: z.coerce.number().nonnegative().default(5_000),
   CALLER_MIN_PAIR_AGE_MINUTES: z.coerce.number().int().nonnegative().default(60),
+  /** Cap peak/entry multiple from chart backfill (blocks LAURA/BEAT-style spikes). */
+  CALLER_MAX_PEAK_MULTIPLE: z.coerce.number().positive().default(150),
   CALLERS_SHOW_DEMO: z.string().optional(),
   CALLER_WIN_SUSTAIN_MINUTES: z.coerce.number().int().positive().default(5),
+  /** Leaderboard rank requires at least this many quality_passed published calls. */
+  CALLER_MIN_QUALITY_CALLS_FOR_RANK: z.coerce.number().int().positive().default(5),
   MIN_DAYS_VERIFIED_BEFORE_PAYOUT: z.coerce.number().int().min(0).max(30).default(1),
   ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY: z.coerce.number().int().positive().max(20).default(5),
   /** Pools at or above this USDC need admin compliance approval before deposit. */
@@ -176,9 +182,12 @@ function loadConfig() {
       : undefined,
     RHIVE_CALLER_BOND_ESCROW_SIGNER: data.RHIVE_CALLER_BOND_ESCROW_SIGNER?.trim() || undefined,
     CALLER_MIN_LIQUIDITY_USD: data.CALLER_MIN_LIQUIDITY_USD,
+    CALLER_MIN_POOL_LIQUIDITY_USD: data.CALLER_MIN_POOL_LIQUIDITY_USD,
     CALLER_MIN_PAIR_AGE_MINUTES: data.CALLER_MIN_PAIR_AGE_MINUTES,
+    CALLER_MAX_PEAK_MULTIPLE: data.CALLER_MAX_PEAK_MULTIPLE,
     CALLERS_SHOW_DEMO: data.CALLERS_SHOW_DEMO === "true",
     CALLER_WIN_SUSTAIN_MINUTES: data.CALLER_WIN_SUSTAIN_MINUTES,
+    CALLER_MIN_QUALITY_CALLS_FOR_RANK: data.CALLER_MIN_QUALITY_CALLS_FOR_RANK,
     callersModuleEnabled: Boolean(
       RHIVE_MINT_ADDRESS && data.RHIVE_CALLER_BOND_ESCROW_WALLET?.trim(),
     ),

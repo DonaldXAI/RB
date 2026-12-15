@@ -8,6 +8,7 @@ import { callersIngestLimiter, callersReadLimiter } from "../middleware/rateLimi
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { attachOptionalUser } from "../middleware/optionalUser.js";
 import { config, HttpError, parseBody, supabase, throwDb } from "../config.js";
+import { CALLER_PRICE_TRACKING_NOTE } from "../services/callerPriceTracker.js";
 import { normalizeCallerHandle, ingestCallerCall } from "../services/callerIngest.js";
 import { resolveRhiveTierForWallet } from "../services/rhiveBalance.js";
 import { notifyCallerAdmin } from "../services/callerAdminNotify.js";
@@ -38,11 +39,13 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
     rhiveJupiterUrl: mint ? `https://jup.ag/swap/USDC-${mint}` : null,
     winMultipleThreshold: 2,
     winSustainMinutes: config.CALLER_WIN_SUSTAIN_MINUTES,
+    minQualityCallsForRank: config.CALLER_MIN_QUALITY_CALLS_FOR_RANK,
     leaderboardPeriods: LEADERBOARD_PERIODS,
     disclaimer:
       "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and on-chain market cap via DexScreener.",
     trackingNote:
-      "Entry MC is set when RaidHive first indexes the call; peak updates from Dex (including recent window highs). Past pumps before tracking may be understated.",
+      `${CALLER_PRICE_TRACKING_NOTE} Entry MC is set when RaidHive first indexes the call; peak uses Dex windows and chart highs on that pool. Past pumps before tracking may be understated.`,
+    priceTrackingRule: "max_liquidity_base",
   });
 });
 

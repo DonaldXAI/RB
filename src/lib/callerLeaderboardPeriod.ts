@@ -1,5 +1,6 @@
 import { HttpError } from "../config.js";
 import { includeDemoRows, mapCallerRow } from "./callerPublicApi.js";
+import { callerMeetsRankGate } from "./callerRankGates.js";
 
 export type LeaderboardPeriodId =
   | "30m"
@@ -157,18 +158,21 @@ export function aggregateLeaderboardFromCalls(
     };
   });
 
-  entries.sort((a, b) => {
-    if (b.alphaScore !== a.alphaScore) return b.alphaScore - a.alphaScore;
-    if (b.total !== a.total) return b.total - a.total;
-    return a.row.handle.localeCompare(b.row.handle);
-  });
+  const ranked = entries
+    .filter((e) => callerMeetsRankGate(e.total))
+    .sort((a, b) => {
+      if (b.alphaScore !== a.alphaScore) return b.alphaScore - a.alphaScore;
+      if (b.total !== a.total) return b.total - a.total;
+      return a.row.handle.localeCompare(b.row.handle);
+    });
 
-  return entries.map((e, i) => ({
+  return ranked.map((e, i) => ({
     ...e.row,
     stats: e.row.stats
       ? {
           ...e.row.stats,
           rank: i + 1,
+          qualifyingCalls: e.total,
         }
       : null,
   }));
