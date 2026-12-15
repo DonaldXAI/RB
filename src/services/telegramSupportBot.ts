@@ -339,22 +339,23 @@ async function onTextMessage(chatId: number, from: TelegramUser, text: string): 
 
 export async function handleTelegramSupportUpdate(update: TelegramUpdate): Promise<void> {
   if (update.callback_query?.data) {
+    const callbackQueryId = update.callback_query.id;
+    // Stop the loading spinner immediately (before DB / editMessage).
+    await answerCallbackQuery(callbackQueryId);
+
     const menuAction = parseSupportMenuCallback(update.callback_query.data);
     const callbackMessage = update.callback_query.message;
     const chatId = callbackMessage?.chat.id;
     const messageId = callbackMessage?.message_id;
     if (menuAction === "back" && chatId) {
-      await answerCallbackQuery(update.callback_query.id, "Back to topics");
       await clearSession(String(chatId));
       await sendMainMenu(chatId, messageId);
       return;
     }
     if (menuAction && menuAction !== "back" && chatId) {
-      await answerCallbackQuery(update.callback_query.id, supportCategoryById(menuAction)?.label);
       await onCategoryPicked(chatId, menuAction, messageId);
       return;
     }
-    await answerCallbackQuery(update.callback_query.id);
     return;
   }
 
@@ -378,4 +379,47 @@ export async function markTelegramUpdateProcessed(updateId: number): Promise<boo
     throwDb(row.error, "telegram webhook idempotency");
   }
   return true;
+}
+
+export async function releaseTelegramUpdateProcessed(updateId: number): Promise<void> {
+  const row = await supabase.from("telegram_webhook_updates").delete().eq("update_id", updateId);
+  if (row.error) {
+    const msg = row.error.message.toLowerCase();
+    if (msg.includes("telegram_webhook_updates") && msg.includes("does not exist")) return;
+    console.error("[telegram-support] release update id failed", row.error.message);
+  }
+}
+
+function chatIdFromUpdate(update: TelegramUpdate): number | null {
+  return (
+    update.callback_query?.message?.chat.id ??
+    update.message?.chat.id ??
+    null
+  );
+}
+
+async function notifySupportProcessingError(update: TelegramUpdate): Promise<void> {
+  const chatId = chatIdFromUpdate(update);
+  if (chatId === null) return;
+  await sendTelegramChatMessage(
+    chatId,
+    "Something went wrong on our side. Please tap /start and try again in a moment.",
+  );
+}
+
+/** Fire-and-forget entry from the webhook route (after HTTP 200). */
+export function processTelegramSupportWebhook(body: unknown, updateId: number): void {
+  void (async () => {
+    const update = body as TelegramUpdate;
+    const isNew = await markTelegramUpdateProcessed(updateId);
+    if (!isNew) return;
+
+    try {
+      await handleTelegramSupportUpdate(update);
+    } catch (error) {
+      console.error("[telegram-support] update failed", updateId, error);
+      await releaseTelegramUpdateProcessed(updateId);
+      await notifySupportProcessingError(update);
+    }
+  })();
 }

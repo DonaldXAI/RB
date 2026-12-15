@@ -13,7 +13,7 @@ async function telegramApi<T>(method: string, body: Record<string, unknown>): Pr
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(12_000),
     });
     const payload = (await response.json().catch(() => null)) as TelegramApiResult<T> | null;
     if (!payload) return { ok: false, description: "Invalid Telegram API response" };

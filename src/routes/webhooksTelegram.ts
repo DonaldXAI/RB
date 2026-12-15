@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { config, HttpError } from "../config.js";
 import { telegramSupportWebhookLimiter } from "../middleware/rateLimits.js";
-import { handleTelegramSupportUpdate, markTelegramUpdateProcessed } from "../services/telegramSupportBot.js";
+import { processTelegramSupportWebhook } from "../services/telegramSupportBot.js";
 
 const router = Router();
 
@@ -25,15 +25,9 @@ router.post("/", telegramSupportWebhookLimiter, async (req, res, next) => {
       return;
     }
 
-    const isNew = await markTelegramUpdateProcessed(update.update_id);
-    if (!isNew) {
-      res.json({ ok: true, duplicate: true });
-      return;
-    }
-
-    await handleTelegramSupportUpdate(req.body);
-
+    // Telegram retries slow/failed webhooks — acknowledge immediately, then process.
     res.json({ ok: true });
+    processTelegramSupportWebhook(req.body, update.update_id);
   } catch (error) {
     next(error);
   }

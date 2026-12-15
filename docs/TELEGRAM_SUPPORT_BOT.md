@@ -37,6 +37,8 @@ Check:
 curl -s "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 ```
 
+If the bot feels slow or silent after idle time, check `last_error_message` above and **Render cold start** (first request after ~15m idle can take 30–60s on a free instance). Use [Render paid](https://render.com) or an external uptime ping to `GET /health` every 10–14 minutes if you need always-warm.
+
 ## BotFather
 
 - Users open `https://t.me/<BOT_USERNAME>?start=support` (from `GET /api/support` → `telegramDeepLink`).
