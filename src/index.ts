@@ -31,7 +31,7 @@ import earlyAdoptersRouter from "./routes/earlyAdopters.js";
 import webhooksEarlyAdoptersRouter from "./routes/webhooksEarlyAdopters.js";
 import webhooksTelegramRouter from "./routes/webhooksTelegram.js";
 import callersRouter from "./routes/callers.js";
-import { updateTrackingCallerCalls } from "./services/callerCallTracking.js";
+import { reconcileCallerCallPrices, updateTrackingCallerCalls } from "./services/callerCallTracking.js";
 import { requireUser } from "./middleware/auth.js";
 import { adminLimiter, bountiesSubmitLimiter } from "./middleware/rateLimits.js";
 import { readEscrowUsdcBalance, readOwedObligationsUsdc } from "./services/escrow.js";
@@ -322,6 +322,14 @@ const weeklyBuybackBroadcast = cron.schedule("0 21 * * 0", () => {
 
 const server = app.listen(config.PORT, () => {
   console.log(`[raidhive] listening on ${config.PORT}`);
+
+  if (process.env.CALLER_REPAIR_POOL_MC === "true") {
+    const maxAgeDays = Number(process.env.CALLER_RECONCILE_MAX_DAYS ?? 365);
+    console.log("[callers] CALLER_REPAIR_POOL_MC=true — starting repair reconcile in background");
+    void reconcileCallerCallPrices({ repairPoolMc: true, maxAgeDays })
+      .then((result) => console.log("[callers] repair reconcile complete", JSON.stringify(result)))
+      .catch((error) => console.error("[callers] repair reconcile failed", error));
+  }
 });
 
 function shutdown(): void {
