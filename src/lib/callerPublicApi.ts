@@ -60,6 +60,30 @@ export function isPublicCallerCallRow(row: Record<string, unknown>): boolean {
   return true;
 }
 
+const SPOT_NOTE_DEX =
+  "Current MC from DexScreener (spot only). Call-time entry is not verified — call stays untracked and excluded from stats until Birdeye OHLCV backfill.";
+const SPOT_NOTE_BIRDEYE =
+  "Current MC from Birdeye (spot only). Call-time entry is not verified — call stays untracked and excluded from stats until Birdeye OHLCV backfill.";
+
+/**
+ * fixed9: a spot MC on an unpriced (untracked) call is shown ONLY when the reconcile recorded where it
+ * came from (spot_mc_source, sql v13), it is fresh, and it is not junk. Without that provenance the stored
+ * current_mc may be a stale Birdeye value ($0.77) or the seed placeholder ($1) — never label it Dex spot.
+ */
+function verifiedSpot(row: Record<string, unknown>, storedCurrentMc: number): {
+  source: "dexscreener" | "birdeye";
+  pairAddress: string | null;
+} | null {
+  const source = row.spot_mc_source;
+  if (source !== "dexscreener" && source !== "birdeye") return null;
+  const atRaw = row.spot_mc_at as string | null | undefined;
+  const at = atRaw ? Date.parse(atRaw) : Number.NaN;
+  if (!Number.isFinite(at)) return null;
+  if (Date.now() - at > config.CALLER_SPOT_MC_MAX_AGE_MINUTES * 60_000) return null;
+  if (!(storedCurrentMc >= Math.max(config.CALLER_SPOT_MC_MIN_USD, 3))) return null;
+  return { source, pairAddress: (row.spot_mc_pair_address as string | null | undefined) ?? null };
+}
+
 export function mapCallRow(
   row: Record<string, unknown>,
   options: { alphaPro: boolean; feedDelayMs: number },
@@ -70,25 +94,19 @@ export function mapCallRow(
   const storedEntryMc = Number(row.entry_mc);
   const storedPeakMc = Number(row.peak_mc);
   const storedCurrentMc = Number(row.current_mc);
-  const trackingStatus = row.tracking_status as string;
   const priceUnavailable = entryLooksUnpriced(storedEntryMc);
-  /** Dex spot rescue: show today's MC on untracked rows; never imply a verified entry/peak/mult. */
-  const spotCurrentMcOnly =
-    priceUnavailable &&
-    trackingStatus === "untracked" &&
-    Number.isFinite(storedCurrentMc) &&
-    storedCurrentMc > 0;
   const entryMc = priceUnavailable ? null : storedEntryMc;
   const peakMc = priceUnavailable ? null : storedPeakMc;
-  const currentMc = priceUnavailable
-    ? spotCurrentMcOnly
-      ? storedCurrentMc
-      : null
-    : storedCurrentMc;
+  const spot = priceUnavailable ? verifiedSpot(row, storedCurrentMc) : null;
+  const spotCurrentMcOnly = spot !== null;
+  const currentMc = priceUnavailable ? (spot ? storedCurrentMc : null) : storedCurrentMc;
   const peakMultiple =
     priceUnavailable || !(storedEntryMc > 0) ? null : storedPeakMc / storedEntryMc;
   const tokenCa = row.token_ca as string;
-  const pairAddress = (row.pair_address as string | null) ?? null;
+  /** Unpriced rows: only the verified spot pair (legacy pair_address values can belong to other tokens). */
+  const pairAddress = priceUnavailable
+    ? (spot?.pairAddress ?? null)
+    : ((row.pair_address as string | null) ?? null);
   const mint = config.RHIVE_MINT_ADDRESS;
   const winEligibleSinceRaw = row.win_eligible_since as string | null | undefined;
   const winEligibleSince = winEligibleSinceRaw ? new Date(winEligibleSinceRaw).toISOString() : null;
@@ -140,19 +158,23 @@ export function mapCallRow(
     isHighRisk: row.is_high_risk === true,
     qualityPassed: measuredForRank,
     moderationStatus: row.moderation_status as string,
-    trackingStatus,
+    trackingStatus: row.tracking_status as string,
     feedLocked: locked,
     dexscreenerUrl: locked ? null : dexscreenerChartUrl(tokenCa, pairAddress),
     priceTracking: locked
       ? null
       : {
           poolAddress: pairAddress,
-          poolSide: spotCurrentMcOnly || !priceUnavailable ? ("token" as const) : null,
-          selectionRule: spotCurrentMcOnly
-            ? ("dexscreener_spot" as const)
+          poolSide: priceUnavailable && !spot ? null : ("token" as const),
+          selectionRule: spot
+            ? spot.source === "dexscreener"
+              ? ("dexscreener_spot" as const)
+              : ("birdeye_spot" as const)
             : ("birdeye_token_mcap" as const),
-          note: spotCurrentMcOnly
-            ? "Current MC from DexScreener (spot only). Call-time entry is not verified — call stays untracked and excluded from stats until Birdeye OHLCV backfill."
+          note: spot
+            ? spot.source === "dexscreener"
+              ? SPOT_NOTE_DEX
+              : SPOT_NOTE_BIRDEYE
             : priceUnavailable
               ? "Market cap is not verified yet — call is listed; Birdeye may be delayed or entry still needs backfill."
               : CALLER_PRICE_TRACKING_NOTE,

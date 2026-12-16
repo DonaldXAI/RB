@@ -42,7 +42,13 @@ type CallRow = {
   reject_reason: string | null;
   chart_backfill_attempted_at: string | null;
   entry_liquidity_usd: number | null;
+  /** fixed9 (sql v13). Absent when v13 has not been run — code then skips the spot columns. */
+  spot_mc_source?: string | null;
+  spot_mc_at?: string | null;
+  spot_mc_pair_address?: string | null;
 };
+
+type SpotSource = "dexscreener" | "birdeye";
 
 export { isPlaceholderEntryMc } from "../lib/callerMcMath.js";
 
@@ -200,6 +206,21 @@ function shouldUseChartBackfill(input: {
   return !chartAttemptCoolingDown(input.chartBackfillAttemptedAt, input.now, input.ageDays);
 }
 
+/**
+ * fixed9: Birdeye OHLCV open at the post time IS the call-time entry. When it disagrees with the stored
+ * entry by more than CALLER_CHART_ENTRY_MISMATCH_RATIO, the stored entry was not a call-time price
+ * (e.g. PUMPC: 22,734 = DexScreener's frozen pump.fun bonding-curve MC, while the token traded at
+ * ~160k–240k when the calls were posted). Only for calls ≤ 14 days old (5m candles); older calls use
+ * 1H/4H candles whose open is too coarse to overrule a stored entry.
+ */
+function chartEntryMismatch(storedEntry: number, chartEntry: number, ageDays: number): boolean {
+  if (isPlaceholderEntryMc(storedEntry) || !(chartEntry > 0)) return false;
+  if (ageDays > 14) return false;
+  const hi = Math.max(storedEntry, chartEntry);
+  const lo = Math.min(storedEntry, chartEntry);
+  return hi / lo > config.CALLER_CHART_ENTRY_MISMATCH_RATIO;
+}
+
 function clampPeakToCap(entryMc: number, peakMc: number): number {
   if (!(entryMc > 0)) return peakMc;
   return Math.min(peakMc, entryMc * config.CALLER_MAX_PEAK_MULTIPLE);
@@ -219,6 +240,8 @@ function resolveTrackingStatus(input: {
 export async function reconcileCallerCallPrices(options?: {
   maxAgeDays?: number;
   repairPoolMc?: boolean;
+  /** fixed9: limit the pass to these mints (targeted repair, e.g. PUMPC). */
+  tokenCas?: string[];
 }): Promise<{
   updated: number;
   skippedNoMarket: number;
@@ -229,22 +252,28 @@ export async function reconcileCallerCallPrices(options?: {
   fetchFailuresKept: number;
   /** Untracked rows where DexScreener spot MC was shown as current (entry left untouched). */
   dexSpotOnly: number;
+  /** fixed9: rows whose stored entry was replaced by the Birdeye call-time open (mismatch rule). */
+  entryRebased: number;
+  /** fixed9: unpriced rows with no verified spot market: current cleared to 0, stale pair removed. */
+  spotCleared: number;
 }> {
   const maxAgeDays = options?.maxAgeDays ?? 365;
   const repairPoolMc = options?.repairPoolMc === true;
   const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1000).toISOString();
   const now = new Date();
 
-  const rows = await supabase
+  const tokenCaFilter = (options?.tokenCas ?? []).map((c) => c.trim()).filter(Boolean);
+  /** select("*") so the v13 spot columns are picked up when present and nothing breaks when they are not. */
+  let query = supabase
     .from("caller_calls")
-    .select(
-      "id, caller_id, token_ca, token_symbol, token_name, entry_mc, peak_mc, current_mc, called_at, win_eligible_since, is_win, is_rug, is_high_risk, quality_passed, tracking_status, bond_tx_signature, pair_address, moderation_status, reject_reason, chart_backfill_attempted_at, entry_liquidity_usd",
-    )
+    .select("*")
     .eq("is_demo", false)
     .gte("called_at", cutoff)
     .or(
       "moderation_status.eq.published,and(moderation_status.eq.rejected,reject_reason.eq.untracked_dead)",
     );
+  if (tokenCaFilter.length) query = query.in("token_ca", tokenCaFilter);
+  const rows = await query;
   if (rows.error) throwDb(rows.error, "load calls for price reconcile");
 
   const list = (rows.data ?? []) as CallRow[];
@@ -258,6 +287,8 @@ export async function reconcileCallerCallPrices(options?: {
       markedUntracked: 0,
       fetchFailuresKept: 0,
       dexSpotOnly: 0,
+      entryRebased: 0,
+      spotCleared: 0,
     };
   }
 
@@ -272,6 +303,9 @@ export async function reconcileCallerCallPrices(options?: {
   let markedUntracked = 0;
   let fetchFailuresKept = 0;
   let dexSpotOnly = 0;
+  let entryRebased = 0;
+  let spotCleared = 0;
+  const minSpotMc = Math.max(config.CALLER_SPOT_MC_MIN_USD, 3);
   const chartBoundsCache = new Map<string, BirdeyeMcBounds>();
 
   for (const row of list) {
@@ -356,14 +390,24 @@ export async function reconcileCallerCallPrices(options?: {
         const chartPeakTrusted =
           chartPeak > chartEntry * 1.001 && !peakLooksFake(chartEntry, chartPeak);
         if (chartPeakTrusted) {
+          if (!isPlaceholderEntryMc(entryMc) && chartEntryMismatch(entryMc, chartEntry, ageDays)) entryRebased += 1;
           entryMc = chartEntry;
           peakMc = clampPeakToCap(entryMc, chartPeak);
           chartReplacedPeak = true;
           chartPeaks += 1;
           chartWinSinceIso = bounds.winEligibleSinceIso;
-        } else if (isPlaceholderEntryMc(entryMc) || repairPoolMc) {
-          /** First real call-time entry for a placeholder row (or explicit admin repair). */
+        } else if (
+          isPlaceholderEntryMc(entryMc) ||
+          repairPoolMc ||
+          chartEntryMismatch(entryMc, chartEntry, ageDays)
+        ) {
+          /**
+           * First real call-time entry for a placeholder row, explicit admin repair, or (fixed9) a stored
+           * entry that is not the call-time price (chart open differs by > CALLER_CHART_ENTRY_MISMATCH_RATIO).
+           * Peak is reset to the chart entry: the old peak was measured against the wrong basis.
+           */
           const keepPrior = repairPoolMc && chartEntry === priorEntryMc;
+          if (!isPlaceholderEntryMc(entryMc) && chartEntry !== entryMc) entryRebased += 1;
           entryMc = chartEntry;
           peakMc = keepPrior ? Math.max(chartEntry, priorPeakMc) : chartEntry;
           chartWinSinceIso = bounds.winEligibleSinceIso;
@@ -417,20 +461,49 @@ export async function reconcileCallerCallPrices(options?: {
     }
 
     /**
-     * Untracked rescue: DexScreener is SPOT only. Show today's MC as current_mc and save the pair,
-     * but never store it as the call-time entry — the row stays untracked (excluded from stats)
-     * until Birdeye OHLCV supplies a real call-time entry.
+     * Untracked rescue (fixed9): a SPOT (today) MC is stored for an unpriced call only when it comes
+     * from a verified market for THIS mint — a Birdeye snapshot with real pool liquidity, else a
+     * DexScreener Solana pair where this mint is the base token. The source, time and pair are
+     * recorded (spot_mc_*), and the stored pair_address is overwritten, because legacy rows carried
+     * pools of OTHER tokens (max/TRANSLAN → WONDER pool 46XS2F…, Pikku/BEAT → BEAT 3yEaii pool 12y22N…,
+     * Vibed HNRQ/NOVA → HAMX pool H9kmtg…, Vibed 7E88 → another Vibed's pool 7QGTzq…).
+     * No verified market → current_mc = 0 and no pair, so a stale Birdeye value ($0.77) or the seed
+     * placeholder ($1) is never shown as a spot MC. Never stored as the call-time entry.
      */
-    const needsDexSpot =
+    const unpricedForSpot = entryLooksUnpriced(entryMc);
+    let spotSource: SpotSource | null = null;
+    let spotPairAddress: string | null = null;
+    if (unpricedForSpot) {
+      const liveSpotOk =
+        live !== undefined &&
+        live.marketCapUsd >= minSpotMc &&
+        live.liquidityUsd !== null &&
+        live.liquidityUsd >= MARKET_RULES.minLiquidityUsd;
+      if (liveSpotOk) {
+        currentMc = live!.marketCapUsd;
+        spotSource = "birdeye";
+        spotPairAddress = live!.pairAddress ?? null;
+      } else {
+        const dexMc = await fetchDexScreenerMarketCapUsd(ca);
+        if (dexMc && dexMc.marketCapUsd >= minSpotMc) {
+          currentMc = dexMc.marketCapUsd;
+          spotSource = "dexscreener";
+          spotPairAddress = dexMc.pairAddress;
+          dexSpotOnly += 1;
+        } else {
+          currentMc = 0;
+          spotCleared += 1;
+        }
+      }
+    } else if (
       !live &&
-      (entryLooksUnpriced(entryMc) ||
-        (row.tracking_status === "untracked" && entryMc < MIN_TRACKED_ENTRY_MC_USD));
-    let dexPairAddress: string | null = null;
-    if (needsDexSpot) {
+      row.tracking_status === "untracked" &&
+      entryMc < MIN_TRACKED_ENTRY_MC_USD
+    ) {
+      /** Sub-minimum (not placeholder) untracked entry: keep fixed8 behaviour (Dex spot as current). */
       const dexMc = await fetchDexScreenerMarketCapUsd(ca);
-      if (dexMc && dexMc.marketCapUsd > 0) {
+      if (dexMc && dexMc.marketCapUsd >= minSpotMc) {
         currentMc = dexMc.marketCapUsd;
-        dexPairAddress = dexMc.pairAddress;
         dexSpotOnly += 1;
       }
     }
@@ -506,11 +579,22 @@ export async function reconcileCallerCallPrices(options?: {
     if (entryLiquidityUsd !== null) {
       patchBody.entry_liquidity_usd = entryLiquidityUsd;
     }
-    if (live?.pairAddress) patchBody.pair_address = live.pairAddress;
-    else if (dexPairAddress && !row.pair_address) patchBody.pair_address = dexPairAddress;
+    if (unpricedForSpot) {
+      /** Overwrite (do not keep) a legacy pair: it may belong to another token. */
+      patchBody.pair_address = spotPairAddress;
+    } else if (live?.pairAddress) {
+      patchBody.pair_address = live.pairAddress;
+    }
+    const hasSpotColumns = Object.prototype.hasOwnProperty.call(row, "spot_mc_source");
+    if (hasSpotColumns) {
+      patchBody.spot_mc_source = unpricedForSpot ? spotSource : null;
+      patchBody.spot_mc_at = unpricedForSpot && spotSource ? now.toISOString() : null;
+      patchBody.spot_mc_pair_address = unpricedForSpot ? spotPairAddress : null;
+    }
 
     const patch = await supabase.from("caller_calls").update(patchBody).eq("id", row.id);
     if (patch.error) {
+      console.error("[callers] reconcile update failed", row.id, patch.error.message);
       errors += 1;
       continue;
     }
@@ -523,7 +607,18 @@ export async function reconcileCallerCallPrices(options?: {
   }
   if (touchedCallers.size) await refreshAllCallerRanksDb();
 
-  return { updated, skippedNoMarket, errors, restored, chartPeaks, markedUntracked, fetchFailuresKept, dexSpotOnly };
+  return {
+    updated,
+    skippedNoMarket,
+    errors,
+    restored,
+    chartPeaks,
+    markedUntracked,
+    fetchFailuresKept,
+    dexSpotOnly,
+    entryRebased,
+    spotCleared,
+  };
 }
 
 export async function updateTrackingCallerCalls(): Promise<{ updated: number; errors: number }> {

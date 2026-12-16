@@ -123,6 +123,8 @@ router.post("/reconcile-prices", async (req, res, next) => {
         .object({
           maxAgeDays: z.coerce.number().int().min(1).max(365).optional(),
           repairPoolMc: z.boolean().optional(),
+          /** fixed9: targeted repair, e.g. ["tBCWSK2tXFbCAhXTRFMG5sBdmb4XPVBe8AdSSWpumpc"]. */
+          tokenCas: z.array(z.string().min(32).max(48)).max(50).optional(),
         })
         .strict(),
       req.body ?? {},
@@ -130,6 +132,7 @@ router.post("/reconcile-prices", async (req, res, next) => {
     const result = await reconcileCallerCallPrices({
       maxAgeDays: body.maxAgeDays ?? 90,
       repairPoolMc: body.repairPoolMc === true,
+      tokenCas: body.tokenCas,
     });
     res.json({ ok: true, ...result });
   } catch (error) {

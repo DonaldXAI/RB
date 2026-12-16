@@ -71,6 +71,8 @@ export async function fetchDexScreenerMarketCapUsd(
     if (!pair) return null;
     const mc = pairMarketCap(pair);
     if (mc === null) return null;
+    /** fixed9: belt-and-braces — the chosen pair must be for THIS mint (base side). */
+    if ((pair.baseToken?.address ?? "").trim() !== ca) return null;
     const liq = pairLiquidity(pair);
     return {
       marketCapUsd: mc,

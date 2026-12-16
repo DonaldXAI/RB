@@ -79,6 +79,16 @@ const EnvSchema = z.object({
   CALLER_TRACKING_DAYS: z.coerce.number().int().positive().default(7),
   /** Minimum minutes between Birdeye OHLCV re-chart attempts for a flat / unpriced call (x4 after tracking window). */
   CALLER_CHART_RETRY_COOLDOWN_MINUTES: z.coerce.number().int().positive().default(360),
+  /**
+   * fixed9: when Birdeye OHLCV gives a call-time open that differs from the stored entry by more than this
+   * ratio (either direction), the chart entry replaces the stored entry even if the chart is flat.
+   * Catches Dex-seeded entries such as PUMPC (stored 22,734 = frozen pump.fun bonding-curve MC).
+   */
+  CALLER_CHART_ENTRY_MISMATCH_RATIO: z.coerce.number().min(1.05).default(1.5),
+  /** fixed9: a spot (today) MC on an untracked call is shown only if observed within this many minutes. */
+  CALLER_SPOT_MC_MAX_AGE_MINUTES: z.coerce.number().int().positive().default(180),
+  /** fixed9: spot MC below this is treated as junk and never shown (e.g. max $0.77, placeholder $1). */
+  CALLER_SPOT_MC_MIN_USD: z.coerce.number().nonnegative().default(100),
   /** Leaderboard rank requires at least this many measured calls (market norm ~5). */
   CALLER_MIN_QUALITY_CALLS_FOR_RANK: z.coerce.number().int().positive().default(5),
   MIN_DAYS_VERIFIED_BEFORE_PAYOUT: z.coerce.number().int().min(0).max(30).default(1),
@@ -200,6 +210,9 @@ function loadConfig() {
     CALLER_WIN_PEAK_MULTIPLE: data.CALLER_WIN_PEAK_MULTIPLE,
     CALLER_TRACKING_DAYS: data.CALLER_TRACKING_DAYS,
     CALLER_CHART_RETRY_COOLDOWN_MINUTES: data.CALLER_CHART_RETRY_COOLDOWN_MINUTES,
+    CALLER_CHART_ENTRY_MISMATCH_RATIO: data.CALLER_CHART_ENTRY_MISMATCH_RATIO,
+    CALLER_SPOT_MC_MAX_AGE_MINUTES: data.CALLER_SPOT_MC_MAX_AGE_MINUTES,
+    CALLER_SPOT_MC_MIN_USD: data.CALLER_SPOT_MC_MIN_USD,
     CALLER_MIN_QUALITY_CALLS_FOR_RANK: data.CALLER_MIN_QUALITY_CALLS_FOR_RANK,
     callersModuleEnabled: Boolean(
       RHIVE_MINT_ADDRESS && data.RHIVE_CALLER_BOND_ESCROW_WALLET?.trim(),

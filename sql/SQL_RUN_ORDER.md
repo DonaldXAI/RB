@@ -79,6 +79,8 @@ Run **once**, in order (skip any you know you already applied):
 | C9 | **`sql/callers_chart_backfill_reset_flat_v10.sql`** — clear mistaken `chart_backfill_attempted_at` on flat peaks (then deploy backend + repair pass) |
 | C10 | **`sql/callers_luci_flat_peak_v11.sql`** — optional one-shot if LUCI fake peaks already stored (fixed8 code no longer reverses it) |
 | C11 | **`sql/callers_rank_tiebreak_cooldown_v12.sql`** — fixed8: DB rank tie-break = API order, chart cooldown column comment, one PUMPC re-chart |
+| C12 | **`sql/callers_spot_provenance_pumpc_v13.sql`** — fixed9: `spot_mc_*` columns, clear stale current/pairs on unpriced calls, PUMPC re-chart. Run BEFORE deploying fixed9 |
+| C12b | `sql/callers_pumpc_unverified_entry_v13b.sql` — fixed9 OPTIONAL: only if PUMPC still shows entry 22734 after the targeted repair (Birdeye returned no OHLCV) |
 | C7 last note | For a **new** callers stats chain on one DB: run **v7**, then **v9** (v9 is the last caller stats migration). |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |
