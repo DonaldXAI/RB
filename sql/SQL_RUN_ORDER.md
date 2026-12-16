@@ -76,6 +76,7 @@ Run **once**, in order (skip any you know you already applied):
 | C6 | **Do not re-run** `sql/callers_rank_and_restore_v3.sql` / `v4` / `v5` after v7 |
 | C7 | **`sql/callers_industry_rules_v7.sql`** among caller stats migrations |
 | C8 | **`sql/callers_alpha_score_v9.sql` — after v7** (softer alpha penalties + refresh stats) |
+| C9 | **`sql/callers_chart_backfill_reset_flat_v10.sql`** — clear mistaken `chart_backfill_attempted_at` on flat peaks (then deploy backend + repair pass) |
 | C7 last note | For a **new** callers stats chain on one DB: run **v7**, then **v9** (v9 is the last caller stats migration). |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |

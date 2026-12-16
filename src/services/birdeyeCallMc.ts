@@ -158,11 +158,32 @@ export async function estimateMcBoundsFromBirdeye(input: {
   }
   if (!candles.length) return empty;
 
-  const since = pickCandlesSinceCall(candles, calledUnix, seconds);
-  const entryMc = since[0]!.open;
-  const { peakMc: rawPeak, sustained2xWin, winEligibleSinceIso } = analyzeMcapCandles(since, entryMc);
+  let since = pickCandlesSinceCall(candles, calledUnix, seconds);
+  let entryMc = since[0]!.open;
+  let { peakMc: rawPeak, sustained2xWin, winEligibleSinceIso } = analyzeMcapCandles(since, entryMc);
+
+  const ageHours = (Date.now() - input.calledAt.getTime()) / 3_600_000;
+  if (rawPeak <= entryMc * 1.001 && ageHours <= 72 && type === "5m") {
+    const fineCandles = await fetchMcapOhlcv({
+      tokenCa: ca,
+      timeFrom: Math.max(0, calledUnix - 120),
+      timeTo,
+      interval: "1m",
+    });
+    if (fineCandles.length) {
+      since = pickCandlesSinceCall(fineCandles, calledUnix, 60);
+      entryMc = since[0]!.open;
+      const refined = analyzeMcapCandles(since, entryMc);
+      if (refined.peakMc > rawPeak) {
+        rawPeak = refined.peakMc;
+        sustained2xWin = refined.sustained2xWin;
+        winEligibleSinceIso = refined.winEligibleSinceIso;
+      }
+    }
+  }
+
   const liveHint = input.currentMc > 0 ? input.currentMc : 0;
-  let peakMc = clampPeakMc(entryMc, Math.max(rawPeak, entryMc, liveHint));
+  const peakMc = clampPeakMc(entryMc, Math.max(rawPeak, entryMc, liveHint));
 
   return {
     entryMc: clampPeakMc(entryMc, entryMc),
