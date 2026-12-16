@@ -21,7 +21,7 @@ const OUT_SQL = path.join(ROOT, "sql", "callers_launch_seed.sql");
 
 const MIN_LIQ = Number(process.env.CALLER_MIN_LIQUIDITY_USD ?? 10_000);
 const MIN_AGE_MIN = Number(process.env.CALLER_MIN_PAIR_AGE_MINUTES ?? 60);
-const BASE58_CA = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const BASE58_CA = /^[1-9A-HJ-NP-Za-km-z]{32,48}$/;
 
 type DexPair = {
   chainId?: string;
@@ -287,6 +287,7 @@ async function main(): Promise<void> {
     const symbol = call.symbol ?? dex.symbol;
     const name = call.name ?? dex.name;
     const bondSig = seedBondSignature(call.postId || call.postUrl);
+    const seedEntryMc = dex.marketCapUsd;
 
     lines.push(
       `insert into public.caller_calls (`,
@@ -298,9 +299,8 @@ async function main(): Promise<void> {
       `select c.id,`,
       `  ${sqlLiteral(call.ca)}, ${sqlLiteral(symbol)}, ${sqlLiteral(name)},`,
       `  ${sqlLiteral(call.postUrl)}, ${sqlLiteral(call.calledAt)}::timestamptz,`,
-      `  ${sqlLiteral(dex.pairAddress)}, ${dex.marketCapUsd}, ${dex.liquidityUsd ?? "null"},`,
-      `  ${dex.marketCapUsd}, ${dex.marketCapUsd},`,
-      // peak/current at seed = Dex snapshot at import; cron/OHLCV refines entry/peak (not equal resets).
+      `  ${sqlLiteral(dex.pairAddress)}, ${seedEntryMc}, ${dex.liquidityUsd ?? "null"},`,
+      `  ${seedEntryMc}, ${seedEntryMc},`,
       `  ${quality.qualityPassed}, ${quality.isHighRisk}, 'published', 'tracking',`,
       `  ${sqlLiteral(bondSig)}, null, 'returned', false`,
       `from public.callers c`,

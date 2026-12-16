@@ -1,6 +1,2 @@
--- Fix scraped PUMPC mint typo (trailing "c" after "pump") on existing rows.
--- Safe to run once; only touches the bad CA string if still present.
-
-update public.caller_calls
-set token_ca = 'tBCWSK2tXFbCAhXTRFMG5sBdmb4XPVBe8AdSSWpump'
-where token_ca = 'tBCWSK2tXFbCAhXTRFMG5sBdmb4XPVBe8AdSSWpumpc';
+-- DO NOT RUN — Pump Classic mint on scraped data is …Wpumpc (DexScreener pairs exist there).
+-- This file wrongly rewrote mints to …Wpump. Use sql/callers_pumpc_mint_restore.sql instead.

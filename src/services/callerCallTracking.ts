@@ -6,7 +6,11 @@ import {
 } from "../lib/callerMcMath.js";
 import { evaluateCallerMarketQuality } from "./birdeye.js";
 import { fetchCallerPriceOutcomes } from "./callerPriceTracker.js";
-import { entryLooksUnpriced, peakLooksFake } from "../lib/callerUntracked.js";
+import {
+  MIN_TRACKED_ENTRY_MC_USD,
+  entryLooksUnpriced,
+  peakLooksFake,
+} from "../lib/callerUntracked.js";
 import {
   callNeedsChartPeakBackfill,
   estimateMcBoundsFromBirdeye,
@@ -66,7 +70,9 @@ function recomputeWinState(input: {
   if (input.isRug) {
     return { winEligibleSince: null, isWin: false };
   }
-  const isWin = callHit2x(input.entryMc, input.peakMc, false);
+  const measured =
+    input.entryMc >= MIN_TRACKED_ENTRY_MC_USD && !entryLooksUnpriced(input.entryMc);
+  const isWin = measured && callHit2x(input.entryMc, input.peakMc, false);
   return {
     winEligibleSince: isWin ? input.winEligibleSince : null,
     isWin,
@@ -222,7 +228,7 @@ export async function reconcileCallerCallPrices(options?: {
         if (bounds.entryMc && bounds.entryMc > 0) {
           entryMc = bounds.entryMc;
           if (bounds.peakMc && bounds.peakMc > 0) {
-            peakMc = Math.max(peakMc, bounds.peakMc, currentMc);
+            peakMc = clampPeakToCap(entryMc, Math.max(bounds.peakMc, currentMc));
             chartPeaks += 1;
           }
         }

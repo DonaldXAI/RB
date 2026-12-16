@@ -90,7 +90,7 @@ function analyzeMcapCandles(candles: McapCandle[], entryMc: number): {
 
   for (let i = 0; i < candles.length; i += 1) {
     const c = candles[i]!;
-    peakClose = Math.max(peakClose, c.close, c.high);
+    peakClose = Math.max(peakClose, c.close);
 
     const next = candles[i + 1];
     const wickOk =
@@ -166,6 +166,8 @@ export function callNeedsChartPeakBackfill(input: {
   currentMc: number;
   calledAt: Date;
 }): boolean {
-  const ageMin = (Date.now() - input.calledAt.getTime()) / 60_000;
-  return ageMin >= 15;
+  void input.calledAt;
+  void input.currentMc;
+  if (!(input.peakMc > 0) || input.peakMc < input.entryMc) return true;
+  return false;
 }

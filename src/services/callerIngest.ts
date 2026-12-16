@@ -154,6 +154,7 @@ export async function ingestCallerCall(profileId: string, body: unknown) {
       is_demo: false,
       is_win:
         priced.entryMc >= 5_000 &&
+        priced.entryMc > 2 &&
         priced.peakMc >= priced.entryMc * config.CALLER_WIN_PEAK_MULTIPLE,
       win_eligible_since: priced.winEligibleSinceIso,
     })

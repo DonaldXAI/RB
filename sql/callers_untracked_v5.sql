@@ -1,5 +1,6 @@
+-- DEPRECATED — do not run on new deploys (marks sub-$5k untracked, rank >= 3).
+-- Use sql/callers_industry_rules_v7.sql instead.
 -- Launch hygiene: untracked status, qualifying counts, rank gate >= 3.
--- Run once in Supabase after deploying untracked + pump-pool pricing backend.
 
 alter table public.caller_calls drop constraint if exists caller_calls_tracking_status_check;
 alter table public.caller_calls add constraint caller_calls_tracking_status_check

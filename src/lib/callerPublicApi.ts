@@ -89,7 +89,7 @@ export function mapCallRow(
     row.quality_passed === true &&
     storedEntryMc >= MIN_TRACKED_ENTRY_MC_USD &&
     !priceUnavailable;
-  const showWin = !priceUnavailable && row.is_win === true;
+  const showWin = measuredForRank && row.is_win === true;
   const showRug = !priceUnavailable && row.is_rug === true;
 
   return {
