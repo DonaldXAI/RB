@@ -70,10 +70,21 @@ export function mapCallRow(
   const storedEntryMc = Number(row.entry_mc);
   const storedPeakMc = Number(row.peak_mc);
   const storedCurrentMc = Number(row.current_mc);
+  const trackingStatus = row.tracking_status as string;
   const priceUnavailable = entryLooksUnpriced(storedEntryMc);
+  /** Dex spot rescue: show today's MC on untracked rows; never imply a verified entry/peak/mult. */
+  const spotCurrentMcOnly =
+    priceUnavailable &&
+    trackingStatus === "untracked" &&
+    Number.isFinite(storedCurrentMc) &&
+    storedCurrentMc > 0;
   const entryMc = priceUnavailable ? null : storedEntryMc;
   const peakMc = priceUnavailable ? null : storedPeakMc;
-  const currentMc = priceUnavailable ? null : storedCurrentMc;
+  const currentMc = priceUnavailable
+    ? spotCurrentMcOnly
+      ? storedCurrentMc
+      : null
+    : storedCurrentMc;
   const peakMultiple =
     priceUnavailable || !(storedEntryMc > 0) ? null : storedPeakMc / storedEntryMc;
   const tokenCa = row.token_ca as string;
@@ -109,6 +120,7 @@ export function mapCallRow(
     peakMultiple:
       locked || peakMultiple === null ? null : Number(peakMultiple.toFixed(2)),
     priceUnavailable: priceUnavailable && !locked,
+    spotCurrentMcOnly: spotCurrentMcOnly && !locked,
     isWin: showWin,
     winEligibleSince: locked ? null : winEligibleSince,
     winAudit: locked
@@ -128,18 +140,22 @@ export function mapCallRow(
     isHighRisk: row.is_high_risk === true,
     qualityPassed: measuredForRank,
     moderationStatus: row.moderation_status as string,
-    trackingStatus: row.tracking_status as string,
+    trackingStatus,
     feedLocked: locked,
     dexscreenerUrl: locked ? null : dexscreenerChartUrl(tokenCa, pairAddress),
     priceTracking: locked
       ? null
       : {
           poolAddress: pairAddress,
-          poolSide: priceUnavailable ? null : ("token" as const),
-          selectionRule: "birdeye_token_mcap" as const,
-          note: priceUnavailable
-            ? "Market cap is not verified yet — call is listed; Birdeye may be delayed or entry still needs backfill."
-            : CALLER_PRICE_TRACKING_NOTE,
+          poolSide: spotCurrentMcOnly || !priceUnavailable ? ("token" as const) : null,
+          selectionRule: spotCurrentMcOnly
+            ? ("dexscreener_spot" as const)
+            : ("birdeye_token_mcap" as const),
+          note: spotCurrentMcOnly
+            ? "Current MC from DexScreener (spot only). Call-time entry is not verified — call stays untracked and excluded from stats until Birdeye OHLCV backfill."
+            : priceUnavailable
+              ? "Market cap is not verified yet — call is listed; Birdeye may be delayed or entry still needs backfill."
+              : CALLER_PRICE_TRACKING_NOTE,
           verified: !priceUnavailable,
         },
     jupiterSwapUrl: locked ? null : jupiterSwapUrl(tokenCa),

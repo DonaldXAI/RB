@@ -93,7 +93,7 @@ Poll every 30–60s when Alpha Pro + **Live feed** toggle on (default **on** for
 
 **Caller stats row:** same null rules — `avgPeakMultiple === null` → **—**. Win rate / rug rate as % with 1 decimal max.
 
-**Call history table:** render every call the API returns. When **`priceUnavailable: true`**, show symbol/CA/post/time but MC columns as **—** + chip “MC not verified” (do not hide the row). When priced: entry/peak/current MC, **peakMultiple**, win/rug/high-risk chips. `priceTracking.verified` / `selectionRule: birdeye_token_mcap`. Chart link: **`dexscreenerUrl`**; post: **`postUrl`**. Compact MC: `$1.4K`, `$2.3M`.
+**Call history table:** render every call the API returns. When **`priceUnavailable: true`**, show symbol/CA/post/time; entry / peak / mult as **—** + chip “MC not verified” (do not hide the row). Exception: **`spotCurrentMcOnly: true`** (untracked Dex rescue) — show **`currentMc`** only with chip **“Spot (Dex)”**; keep entry/peak/mult as **—**. `priceTracking.selectionRule` is `dexscreener_spot` vs `birdeye_token_mcap`. When fully priced: entry/peak/current MC, **peakMultiple**, win/rug/high-risk chips. Chart link: **`dexscreenerUrl`**; post: **`postUrl`**. Compact MC: `$1.4K`, `$2.3M`.
 
 **Share:** copy profile URL `https://raidhive.xyz/callers/@{handle}`; use Web Share API when available.
 
