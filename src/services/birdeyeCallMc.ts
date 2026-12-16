@@ -160,6 +160,12 @@ export async function estimateMcBoundsFromBirdeye(input: {
   };
 }
 
+/** Dex seed rows start with entry === peak === current; need one OHLCV pass for real entry/peak. */
+export function seedFlatMcTriplet(entryMc: number, peakMc: number, currentMc: number): boolean {
+  if (entryMc <= 2) return false;
+  return entryMc === peakMc && entryMc === currentMc;
+}
+
 export function callNeedsChartPeakBackfill(input: {
   entryMc: number;
   peakMc: number;
@@ -169,5 +175,6 @@ export function callNeedsChartPeakBackfill(input: {
   void input.calledAt;
   void input.currentMc;
   if (!(input.peakMc > 0) || input.peakMc < input.entryMc) return true;
+  if (seedFlatMcTriplet(input.entryMc, input.peakMc, input.currentMc)) return true;
   return false;
 }

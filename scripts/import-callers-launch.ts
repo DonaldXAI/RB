@@ -23,6 +23,25 @@ const MIN_LIQ = Number(process.env.CALLER_MIN_LIQUIDITY_USD ?? 10_000);
 const MIN_AGE_MIN = Number(process.env.CALLER_MIN_PAIR_AGE_MINUTES ?? 60);
 const BASE58_CA = /^[1-9A-HJ-NP-Za-km-z]{32,48}$/;
 
+/** CSV/scrape truth when Dex meta is wrong (e.g. WONDER/67 on unrelated mints). */
+const TOKEN_LABEL_BY_CA = new Map<string, { symbol: string; name: string }>([
+  ["S5v3YnyjmRD7mbA9JHJBRYKuquohkg3AMRnVF58pump", { symbol: "WONDER", name: "Wonder Dog" }],
+  ["9AvytnUKsLxPxFHFqS6VLxaxt5p6BhYNr53SD2Chpump", { symbol: "67", name: "The Official 67 Coin" }],
+  ["9HCCTHG92NSYAjiR23rGACJdzcappmGTS9Wd5X6Xpump", { symbol: "Clanker", name: "The Clanker" }],
+]);
+
+function resolveTokenLabels(
+  ca: string,
+  callSymbol: string | null,
+  callName: string | null,
+  dex: DexSnap | undefined,
+): { symbol: string | null; name: string | null } {
+  const override = TOKEN_LABEL_BY_CA.get(ca);
+  const sym = callSymbol?.trim() || override?.symbol || dex?.symbol || null;
+  const name = callName?.trim() || override?.name || dex?.name || null;
+  return { symbol: sym, name: name };
+}
+
 type DexPair = {
   chainId?: string;
   pairAddress?: string;
@@ -284,8 +303,7 @@ async function main(): Promise<void> {
       continue;
     }
     const quality = evaluateQuality(dex);
-    const symbol = call.symbol ?? dex.symbol;
-    const name = call.name ?? dex.name;
+    const { symbol, name } = resolveTokenLabels(call.ca, call.symbol, call.name, dex);
     const bondSig = seedBondSignature(call.postId || call.postUrl);
     const seedEntryMc = dex.marketCapUsd;
 
@@ -300,7 +318,7 @@ async function main(): Promise<void> {
       `  ${sqlLiteral(call.ca)}, ${sqlLiteral(symbol)}, ${sqlLiteral(name)},`,
       `  ${sqlLiteral(call.postUrl)}, ${sqlLiteral(call.calledAt)}::timestamptz,`,
       `  ${sqlLiteral(dex.pairAddress)}, ${seedEntryMc}, ${dex.liquidityUsd ?? "null"},`,
-      `  ${seedEntryMc}, ${seedEntryMc},`,
+      `  0, ${seedEntryMc},`,
       `  ${quality.qualityPassed}, ${quality.isHighRisk}, 'published', 'tracking',`,
       `  ${sqlLiteral(bondSig)}, null, 'returned', false`,
       `from public.callers c`,

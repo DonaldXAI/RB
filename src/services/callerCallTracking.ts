@@ -252,8 +252,8 @@ export async function reconcileCallerCallPrices(options?: {
       isHighRisk = quality.isHighRisk;
       qualityPassed =
         quality.qualityPassed && entryMc >= 5_000 && !entryLooksUnpriced(entryMc);
-      if (live.symbol) tokenSymbol = live.symbol;
-      if (live.name) tokenName = live.name;
+      if (live.symbol && !(tokenSymbol?.trim())) tokenSymbol = live.symbol;
+      if (live.name && !(tokenName?.trim())) tokenName = live.name;
     }
 
     const trackingStatus = resolveTrackingStatus({

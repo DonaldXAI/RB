@@ -17,7 +17,7 @@ export function countsForLeaderboardStats(entryMc: number, qualityPassed: boolea
 }
 
 export function peakLooksFake(entryMc: number, peakMc: number): boolean {
-  if (!(entryMc >= MIN_TRACKED_ENTRY_MC_USD)) return false;
+  if (!(entryMc > 0) || !(peakMc > 0)) return false;
   const mult = peakMc / entryMc;
   return mult > config.CALLER_MAX_PEAK_MULTIPLE;
 }

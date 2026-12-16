@@ -81,7 +81,7 @@ What changes is **honest labeling**, **proof layers**, **abuse controls**, and *
 | **Fix** | **Quality gates at ingest** (DexScreener pair): |
 | - Min **liquidity USD** (e.g. ≥ $10K) and min **pair age** (e.g. ≥ 1h) — env `CALLER_MIN_LIQUIDITY_USD`, `CALLER_MIN_PAIR_AGE_MINUTES`. |
 | - Use **highest-liquidity Solana pair** only (already in worker). |
-| - **Win:** peak MC on that pair; peak must be **sustained ≥ 5 minutes** (cron samples every 5m — included in V1). |
+| - **Win:** peak MC ≥ **2×** entry on Birdeye token mcap (ATH since call); **`CALLER_WIN_SUSTAIN_MINUTES` is audit-only**, not an `is_win` gate. |
 | - **Rug:** keep 85% / 60m as *fast-rug flag*; add **`high_risk`** label if liquidity &lt; threshold at call time (not full rug). |
 | - Show **entry liquidity** on call row so users judge thin pools. |
 | **Idea intact** | Still **2x win**, **rug rate**, **alpha score** — computed on **filtered** calls only; score excludes `rejected`/`pending`. |
@@ -196,7 +196,7 @@ Optional later: Raydium/Orca deep links per `pair_address` from ingest. **Drawer
 1. **Copy + schema** (`rhiveVerified`, `identityVerified`, call `status`, quality, bond fields)  
 2. **Auth ingest + dedupe + pending + X post CA check**  
 3. **X claim binding + 250K badge**  
-4. **Dex quality gates + sustained 5m peak win rule**  
+4. **Dex quality gates + peak 2× win rule (sustain minutes = audit only)**  
 5. **Admin approve/reject + user reports + RHIVE submit bond**  
 6. **Lovable** `/callers`, **1h delay**, multi-link CTAs, Kickoff removal  
 
