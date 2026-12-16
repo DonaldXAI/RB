@@ -38,10 +38,6 @@ export function dexscreenerChartUrl(tokenCa: string, _pairAddress: string | null
   return `https://dexscreener.com/solana/${tokenCa}`;
 }
 
-export function birdeyeTokenUrl(tokenCa: string): string {
-  return `https://birdeye.so/token/${tokenCa}?chain=solana`;
-}
-
 /** Initial MC for a new or approved call — same rules as reconcile. */
 export async function resolveMcForNewCallerCall(input: {
   tokenCa: string;

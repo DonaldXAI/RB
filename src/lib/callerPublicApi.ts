@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import { resolveCallerAvatarUrl } from "./callerAvatar.js";
-import { entryLooksUnpriced, isUntrackedTrackingStatus } from "./callerUntracked.js";
+import { isUntrackedTrackingStatus } from "./callerUntracked.js";
 import { CALLER_PRICE_TRACKING_NOTE, dexscreenerChartUrl } from "../services/callerPriceTracker.js";
 
 export function includeDemoRows(): boolean {
@@ -57,7 +57,9 @@ export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string
 export function isPublicCallerCallRow(row: Record<string, unknown>): boolean {
   if (row.moderation_status !== "published") return false;
   if (row.is_demo === true) return false;
-  if (entryLooksUnpriced(Number(row.entry_mc))) return false;
+  // Hide only junk placeholder rows ($1 ingest). Sub-$5k calls stay visible with priceUnavailable when untracked.
+  const entryMc = Number(row.entry_mc);
+  if (entryMc > 0 && entryMc <= 2) return false;
   return true;
 }
 

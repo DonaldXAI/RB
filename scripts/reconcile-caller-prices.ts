@@ -1,5 +1,5 @@
 /**
- * One-shot DexScreener reconcile for all published calls (needs .env / Render secrets locally).
+ * One-shot Birdeye price reconcile (needs .env + BIRDEYE_API_KEY locally).
  *   npx tsx scripts/reconcile-caller-prices.ts
  */
 import "dotenv/config";

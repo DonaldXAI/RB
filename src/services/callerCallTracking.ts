@@ -6,11 +6,7 @@ import {
 } from "../lib/callerMcMath.js";
 import { evaluateCallerMarketQuality } from "./birdeye.js";
 import { fetchCallerTokenPricesBatch } from "./callerPriceTracker.js";
-import {
-  FORCE_REPRICE_SYMBOLS,
-  entryLooksUnpriced,
-  peakLooksFake,
-} from "../lib/callerUntracked.js";
+import { entryLooksUnpriced, peakLooksFake } from "../lib/callerUntracked.js";
 import {
   callNeedsChartPeakBackfill,
   estimateMcBoundsFromBirdeye,
@@ -79,16 +75,8 @@ function recomputeWinState(input: {
   };
 }
 
-function shouldReestablishMc(
-  row: CallRow,
-  livePair: string | null,
-  repairPoolMc: boolean,
-  entryMc: number,
-  peakMc: number,
-): boolean {
+function shouldReestablishMc(repairPoolMc: boolean, entryMc: number, peakMc: number): boolean {
   if (repairPoolMc) return true;
-  const sym = (row.token_symbol ?? "").toUpperCase();
-  if (FORCE_REPRICE_SYMBOLS.has(sym)) return true;
   if (entryLooksUnpriced(entryMc)) return true;
   if (peakLooksFake(entryMc, peakMc)) return true;
   return false;
@@ -104,10 +92,10 @@ export async function reconcileCallerCallPrices(options?: {
   repairPoolMc?: boolean;
 }): Promise<{
   updated: number;
-  skippedNoDex: number;
+  skippedNoMarket: number;
   errors: number;
   restored: number;
-  geckoPeaks: number;
+  chartPeaks: number;
   markedUntracked: number;
 }> {
   const maxAgeDays = options?.maxAgeDays ?? 365;
@@ -129,17 +117,24 @@ export async function reconcileCallerCallPrices(options?: {
 
   const list = (rows.data ?? []) as CallRow[];
   if (!list.length) {
-    return { updated: 0, skippedNoDex: 0, errors: 0, restored: 0, geckoPeaks: 0, markedUntracked: 0 };
+    return {
+      updated: 0,
+      skippedNoMarket: 0,
+      errors: 0,
+      restored: 0,
+      chartPeaks: 0,
+      markedUntracked: 0,
+    };
   }
 
   const uniqueCas = [...new Set(list.map((r) => r.token_ca.trim()))];
   const prices = await fetchCallerTokenPricesBatch(uniqueCas);
   const touchedCallers = new Set<string>();
   let updated = 0;
-  let skippedNoDex = 0;
+  let skippedNoMarket = 0;
   let errors = 0;
   let restored = 0;
-  let geckoPeaks = 0;
+  let chartPeaks = 0;
   let markedUntracked = 0;
   const chartBoundsCache = new Map<string, BirdeyeMcBounds>();
 
@@ -162,7 +157,6 @@ export async function reconcileCallerCallPrices(options?: {
       restored += 1;
     }
 
-    let priorWin = row.is_win;
     let priorWinEligible = row.win_eligible_since ? new Date(row.win_eligible_since) : null;
     let chartSustained2x = false;
     let chartWinSinceIso: string | null = null;
@@ -173,12 +167,11 @@ export async function reconcileCallerCallPrices(options?: {
 
     if (live && live.tokenCa === ca) {
       currentMc = live.marketCapUsd;
-      const reestablish = shouldReestablishMc(row, live.pairAddress, repairPoolMc, entryMc, peakMc);
+      const reestablish = shouldReestablishMc(repairPoolMc, entryMc, peakMc);
       const useChart =
         reestablish || callNeedsChartPeakBackfill({ entryMc, peakMc, currentMc, calledAt });
 
       if (reestablish) {
-        priorWin = false;
         priorWinEligible = null;
         entryMc = currentMc;
         peakMc = currentMc;
@@ -198,7 +191,7 @@ export async function reconcileCallerCallPrices(options?: {
         if (bounds.entryMc && bounds.entryMc > 0) entryMc = bounds.entryMc;
         if (bounds.peakMc && bounds.peakMc > 0) {
           peakMc = Math.max(currentMc, bounds.peakMc);
-          geckoPeaks += 1;
+          chartPeaks += 1;
         }
         chartSustained2x = bounds.sustained2xWin;
         chartWinSinceIso = bounds.winEligibleSinceIso;
@@ -226,16 +219,14 @@ export async function reconcileCallerCallPrices(options?: {
       if (entryLooksUnpriced(entryMc) || entryMc < 5_000) {
         trackingStatus = "untracked";
         qualityPassed = false;
-        priorWin = false;
         priorWinEligible = null;
         chartSustained2x = false;
         chartWinSinceIso = null;
       }
     } else {
-      skippedNoDex += 1;
+      skippedNoMarket += 1;
       trackingStatus = "untracked";
       qualityPassed = false;
-      priorWin = false;
       priorWinEligible = null;
       chartSustained2x = false;
       chartWinSinceIso = null;
@@ -254,8 +245,6 @@ export async function reconcileCallerCallPrices(options?: {
     });
 
     let winEligibleSince: Date | null = priorWinEligible;
-    let finalWin = priorWin;
-
     const win = recomputeWinState({
       entryMc,
       peakMc,
@@ -263,7 +252,6 @@ export async function reconcileCallerCallPrices(options?: {
         chartWinSinceIso && chartSustained2x ? new Date(chartWinSinceIso) : priorWinEligible,
       isRug,
     });
-    finalWin = win.isWin;
     winEligibleSince = win.winEligibleSince;
 
     const patchBody: Record<string, unknown> = {
@@ -271,7 +259,7 @@ export async function reconcileCallerCallPrices(options?: {
       peak_mc: peakMc,
       current_mc: currentMc,
       win_eligible_since: isRug ? null : winEligibleSince?.toISOString() ?? null,
-      is_win: finalWin,
+      is_win: win.isWin,
       is_rug: isRug,
       is_high_risk: isHighRisk,
       quality_passed: qualityPassed,
@@ -300,10 +288,10 @@ export async function reconcileCallerCallPrices(options?: {
   }
   if (touchedCallers.size) await refreshAllCallerRanksDb();
 
-  return { updated, skippedNoDex, errors, restored, geckoPeaks, markedUntracked };
+  return { updated, skippedNoMarket, errors, restored, chartPeaks, markedUntracked };
 }
 
 export async function updateTrackingCallerCalls(): Promise<{ updated: number; errors: number }> {
   const result = await reconcileCallerCallPrices({ maxAgeDays: 365 });
-  return { updated: result.updated, errors: result.errors + result.skippedNoDex };
+  return { updated: result.updated, errors: result.errors + result.skippedNoMarket };
 }

@@ -59,12 +59,14 @@ Cron: caller price tracking runs with maintenance (see `callerPriceCron`).
 
 ## Launch seed (pre-populate leaderboard)
 
-1. Put `callers.csv` + `calls_entries_only.csv` in `data/callers-launch/` (gitignored).
-2. `npm run import:callers-launch` — writes `sql/callers_launch_seed.sql` (DexScreener entry MC + quality flags).
-3. Run that SQL **once** in Supabase SQL Editor (`CALLERS_SHOW_DEMO=false` on Render).
-4. Verify: `GET /api/callers/leaderboard` and `/feed`.
+**Source of truth for who called what:** your uploaded CSVs → Supabase `callers` + `caller_calls` (handles, CAs, post URLs, `called_at`). Runtime pricing (entry/peak/current MC, win/rug, rank) is updated by Birdeye reconcile/cron only — it does not replace launch rows.
 
-Rows use `is_demo = false`, `moderation_status = published`, `bond_status = returned` (no on-chain bond). Re-running SQL skips duplicate `post_url`. Render cron updates MC / wins for `tracking` rows.
+1. Put `callers.csv` + `calls_entries_only.csv` in `data/callers-launch/` (CSVs may be gitignored; seed SQL is committed).
+2. `npm run import:callers-launch` — writes `sql/callers_launch_seed.sql` (initial MC/quality from Dex at import time).
+3. Run that SQL **once** in Supabase SQL Editor (`CALLERS_SHOW_DEMO=false` on Render).
+4. Verify: `GET /api/callers/feed` (launch calls visible); leaderboard fills after measured calls + `sql/callers_industry_rules_v7.sql`.
+
+Rows use `is_demo = false`, `moderation_status = published`, `bond_status = returned` (no on-chain bond). Re-running SQL skips duplicate `post_url`. Render cron re-prices via Birdeye for `tracking` rows.
 
 **Post-seed fix (once):** `sql/callers_launch_data_fixup.sql`, then after MC bugfix deploy: `sql/callers_launch_data_fixup_v2.sql` + reconcile.  
 **Stats fix (once):** `sql/callers_stats_refresh_v2.sql` (high-risk % on all published calls).  
@@ -72,8 +74,8 @@ Rows use `is_demo = false`, `moderation_status = published`, `bond_status = retu
 
 Public caller fields: `claimed`, `listingSource` (`tracked` | `claimed`), `profileLabel` (unclaimed copy), `avatarUrl` (stored or `unavatar.io/x/{handle}`). Unclaimed bios are not exposed.
 
-`GET /config` also returns `minQualityCallsForRank` (default **2** quality-passed calls before a caller gets a leaderboard rank).
+`GET /config` returns `marketRules` and `priceDataSource: "birdeye"` (including `minQualityCallsForRank`, default **5** measured calls before rank).
 
 Each call includes `winEligibleSince` (when peak first reached 2× entry) and `winAudit`: `{ requiredPeakMultiple, sustainMinutes, peakMultiple, peakMeetsThreshold, sustainedForWin, mcSeriesPublic: false, note }`. **V1 does not store minute-by-minute MC**; sustain is evaluated at reconcile/cron (see `winSustainMinutes`).
 
-Dex MC uses the **highest-liquidity pool where the mint is the base token** (not quote).
+MC and peaks use **Birdeye** token market cap + mcap OHLCV from `called_at`. Chart links in API responses may still use DexScreener URLs.

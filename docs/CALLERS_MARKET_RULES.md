@@ -1,5 +1,7 @@
 # Callers — market-style rules (V1)
 
+**Your uploaded caller list** stays in Supabase (`callers`, `caller_calls` from launch seed / ingest). Birdeye only **re-prices** existing rows (MC, win, rug) — it does not replace handles, posts, or CAs.
+
 Aligned with common Solana caller boards ([calls.team methodology](https://calls.team/methodology/), [XSCAN scoring](https://www.xscan.wtf/docs/scoring), similar hit-rate UIs).
 
 ## Measured call

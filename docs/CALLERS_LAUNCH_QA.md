@@ -2,23 +2,23 @@
 
 ## Backend / data
 
-1. Supabase: run `sql/callers_untracked_v5.sql` (adds `tracking_status = untracked`, quality_calls gate, rank ≥ 3).
+1. Supabase: run `sql/callers_industry_rules_v7.sql` (measured stats + rank ≥ 5); earlier v5/v6 if not applied.
 2. Render: set `BIRDEYE_API_KEY`, deploy backend (Birdeye token mcap + mcap OHLCV).
 3. One repair pass: set `CALLER_REPAIR_POOL_MC=true`, deploy, confirm logs show `repair reconcile complete`; remove flag after.
-4. Spot-check `GET /api/callers/by-handle/:handle` for sample handles: symbol matches Dex for CA, no $1 rows in response, `peakMc >= currentMc`.
+4. Spot-check `GET /api/callers/by-handle/:handle` for handles from your launch list: CA + symbol unchanged; MC may show `priceUnavailable` when Birdeye cannot price; `peakMc >= currentMc` when priced.
 
 ## API guarantees (V1)
 
-- Symbol + MC from the call’s mint on DexScreener.
+- Symbol + MC from Birdeye (token mint); chart link may use DexScreener URL.
 - Peak ≥ current; reconcile/cron can raise peak when price runs.
-- `$1` / placeholder entries and calls with no qualified AMM pool (≥ $5k liq, non–pump.fun) are **`untracked`** — hidden from public feeds, not counted toward rank.
+- Entry MC below $5k or no Birdeye market data → **`untracked`**: row stays in feed with **`priceUnavailable: true`**; not counted as measured for rank.
 - Tracked vs claimed fields on caller objects; unclaimed bios not exposed.
-- Rug when current ≤ 30% of entry; win when peak ≥ 2× entry (sustain window) and not rugged.
+- Rug when current ≤ 30% of entry; win when peak ≥ 2× entry and not rugged (sustain noted in audit only).
 
 ## Known limits (surface in UI via `trackingNote`)
 
-- Entry MC is first reliable Dex snapshot after indexing (not necessarily the X post second).
-- Peaks: Dex window estimate + **GeckoTerminal OHLCV backfill** on reconcile for flat rows; very old or illiquid pairs may stay at **1.0×**.
+- Entry MC is Birdeye mcap at/near `called_at` (not necessarily the X post second).
+- Peaks: Birdeye mcap OHLCV from `called_at`; illiquid / dead tokens may stay `untracked`.
 
 ## V1.1 backlog
 

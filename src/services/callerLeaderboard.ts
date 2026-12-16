@@ -64,8 +64,30 @@ async function loadAllTimeLeaderboard(): Promise<ReturnType<typeof mapCallerRow>
 
   if (entries.length) return entries;
 
-  // Rank column may be stale empty after migrations — derive from qualifying calls in-window.
-  return loadPeriodLeaderboard("30d");
+  const periodEntries = await loadPeriodLeaderboard("30d");
+  if (periodEntries.length) return periodEntries;
+
+  // No measured calls yet (e.g. Birdeye not priced) — still list launch callers by volume.
+  return loadUnrankedCallerRoster();
+}
+
+async function loadUnrankedCallerRoster(): Promise<ReturnType<typeof mapCallerRow>[]> {
+  const row = await supabase
+    .from("caller_stats")
+    .select("*, callers!inner(*)")
+    .gt("total_calls", 0)
+    .order("total_calls", { ascending: false })
+    .limit(100);
+  if (row.error) throwDb(row.error, "load unranked caller roster");
+
+  return (row.data ?? [])
+    .map((r) => {
+      const caller = r.callers as Record<string, unknown>;
+      if (!includeDemoRows() && caller.is_demo === true) return null;
+      if (caller.is_hidden === true) return null;
+      return mapCallerRow(caller, r as Record<string, unknown>);
+    })
+    .filter(Boolean) as ReturnType<typeof mapCallerRow>[];
 }
 
 async function loadPeriodLeaderboard(period: LeaderboardPeriodId): Promise<ReturnType<typeof mapCallerRow>[]> {

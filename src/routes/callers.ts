@@ -105,12 +105,15 @@ router.get("/leaderboard", attachOptionalUser, callersReadLimiter, async (req, r
       platform,
       q,
     });
+    const measurementPending =
+      entries.length > 0 && entries.every((e) => (e.stats?.rank ?? null) === null);
 
     res.json({
       ok: true,
       period,
       periodLabel: periodMeta.label,
       alphaPro,
+      measurementPending,
       entries,
     });
   } catch (error) {
