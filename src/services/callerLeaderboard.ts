@@ -120,3 +120,28 @@ export async function loadCallerLeaderboardEntries(
   const raw = period === "all" ? await loadAllTimeLeaderboard() : await loadPeriodLeaderboard(period);
   return applyLeaderboardFilters(raw, filters);
 }
+
+/**
+ * All-time stats for ONE caller computed by the exact same aggregation + rank pass as the
+ * leaderboard (period "all"), so profile Alpha Score / rug / high-risk / rank always match the board.
+ * Returns null when the caller has no published calls in the aggregation (caller hidden/demo/none).
+ */
+export async function loadCallerAllTimeEntry(
+  callerId: string,
+): Promise<ReturnType<typeof mapCallerRow> | null> {
+  const cutoff = leaderboardPeriodCutoffIso("all");
+  let query = supabase
+    .from("caller_calls")
+    .select(
+      "caller_id, entry_mc, peak_mc, is_win, is_rug, is_high_risk, quality_passed, tracking_status, callers!inner(*)",
+    )
+    .eq("moderation_status", "published")
+    .eq("is_demo", false);
+  if (cutoff) query = query.gte("called_at", cutoff);
+  const row = await query.limit(5000);
+  if (row.error) throwDb(row.error, "load caller calls for profile stats");
+  const aggregated = aggregateLeaderboardFromCalls(
+    (row.data ?? []) as unknown as Parameters<typeof aggregateLeaderboardFromCalls>[0],
+  );
+  return aggregated.find((e) => e.id === callerId) ?? null;
+}

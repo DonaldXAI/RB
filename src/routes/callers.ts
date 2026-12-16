@@ -13,7 +13,7 @@ import { CALLER_PRICE_TRACKING_NOTE } from "../services/callerPriceTracker.js";
 import { normalizeCallerHandle, ingestCallerCall } from "../services/callerIngest.js";
 import { resolveRhiveTierForWallet } from "../services/rhiveBalance.js";
 import { notifyCallerAdmin } from "../services/callerAdminNotify.js";
-import { loadCallerLeaderboardEntries } from "../services/callerLeaderboard.js";
+import { loadCallerAllTimeEntry, loadCallerLeaderboardEntries } from "../services/callerLeaderboard.js";
 import {
   DEFAULT_LEADERBOARD_PERIOD,
   LEADERBOARD_PERIODS,
@@ -235,9 +235,15 @@ router.get("/by-handle/:handle", attachOptionalUser, callersReadLimiter, publicC
       .filter((c) => isPublicCallerCallRow(c as Record<string, unknown>))
       .map((c) => mapCallRow(c as Record<string, unknown>, { alphaPro, feedDelayMs: CALLER_FEED_DELAY_MS }));
 
+    /** Same aggregation + rank as GET /leaderboard?period=all so profile and board always agree. */
+    const boardEntry = await loadCallerAllTimeEntry(callerRow.data.id as string);
+    const caller = boardEntry
+      ? boardEntry
+      : mapCallerRow(callerRow.data as Record<string, unknown>, statsRow.data as Record<string, unknown>);
+
     res.json({
       ok: true,
-      caller: mapCallerRow(callerRow.data as Record<string, unknown>, statsRow.data as Record<string, unknown>),
+      caller,
       calls,
     });
   } catch (error) {

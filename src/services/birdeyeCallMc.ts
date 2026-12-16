@@ -1,6 +1,7 @@
 import { config } from "../config.js";
 import { assertBirdeyeConfigured } from "./birdeye.js";
 import { isValidSolanaMint } from "../lib/solanaMint.js";
+import { peakLooksFake } from "../lib/callerUntracked.js";
 
 const BIRDEYE_BASE = "https://public-api.birdeye.so";
 
@@ -9,6 +10,8 @@ export type BirdeyeMcBounds = {
   peakMc: number | null;
   sustained2xWin: boolean;
   winEligibleSinceIso: string | null;
+  /** True when Birdeye OHLCV was requested (even if it returned nothing). */
+  attempted: boolean;
 };
 
 type McapCandle = { ts: number; open: number; high: number; close: number };
@@ -103,9 +106,11 @@ function analyzeMcapCandles(candles: McapCandle[], entryMc: number): {
     const next = candles[i + 1];
     const wickOk =
       c.high <= c.close * 1.15 || (next !== undefined && next.close >= c.high * 0.45);
-    if (wickOk && c.high > peakSustainedHigh) peakSustainedHigh = c.high;
+    if (wickOk && c.high > peakSustainedHigh && !peakLooksFake(entryMc, c.high)) {
+      peakSustainedHigh = c.high;
+    }
 
-    if (!closeSpike(candles, i)) {
+    if (!closeSpike(candles, i) && !peakLooksFake(entryMc, c.close)) {
       peakClose = Math.max(peakClose, c.close);
       if (!first2xCloseIso && c.close >= doubleThreshold) {
         first2xCloseIso = new Date(c.ts * 1000).toISOString();
@@ -114,19 +119,41 @@ function analyzeMcapCandles(candles: McapCandle[], entryMc: number): {
   }
 
   return {
-    peakMc: Math.max(peakClose, peakSustainedHigh, entryMc),
+    peakMc: trustedPeak(entryMc, Math.max(peakClose, peakSustainedHigh)),
     sustained2xWin: first2xCloseIso !== null,
     winEligibleSinceIso: first2xCloseIso,
   };
 }
 
-/** When close-based peak is flat, allow capped candle highs (PUMPC-style real runs). */
-function peakFromCandleHighs(candles: McapCandle[], entryMc: number): number {
-  let high = entryMc;
-  for (const c of candles) {
-    if (c.high > high) high = c.high;
+/** Never return a peak that fails the fake-peak check (LUCI-style token MC spikes, クマ-style 121× wicks). */
+function trustedPeak(entryMc: number, peakMc: number): number {
+  if (!(entryMc > 0)) return peakMc;
+  const capped = clampPeakMc(entryMc, Math.max(peakMc, entryMc));
+  if (peakLooksFake(entryMc, capped)) return entryMc;
+  return capped;
+}
+
+/**
+ * When the close-based peak is flat, allow a candle high only if it is CONFIRMED by an adjacent candle
+ * (neighbour high ≥ 70% of it) and passes the fake-peak check. A lone raw wick is never a peak.
+ * (Replaces the old peakFromCandleHighs fallback, which took the raw max wick and could restore
+ * クマ's 121× wick.)
+ */
+function confirmedWickPeak(candles: McapCandle[], entryMc: number): number {
+  let best = entryMc;
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i]!;
+    if (!(c.high > best)) continue;
+    const prev = candles[i - 1];
+    const next = candles[i + 1];
+    const confirmed =
+      (prev !== undefined && prev.high >= c.high * 0.7) ||
+      (next !== undefined && next.high >= c.high * 0.7);
+    if (!confirmed) continue;
+    if (peakLooksFake(entryMc, c.high)) continue;
+    best = c.high;
   }
-  return clampPeakMc(entryMc, high);
+  return trustedPeak(entryMc, best);
 }
 
 function intervalForCall(calledAt: Date): { type: string; seconds: number } {
@@ -136,7 +163,11 @@ function intervalForCall(calledAt: Date): { type: string; seconds: number } {
   return { type: "4H", seconds: 14_400 };
 }
 
-/** Entry = mcap OHLCV open at/after post time; peak from sustained highs; win on 5m-style close ≥ 2×. */
+/**
+ * Entry = mcap OHLCV open at/after post time; peak from sustained highs; win on 5m-style close ≥ 2×.
+ * `attempted` is true whenever Birdeye OHLCV was actually requested (used for the retry cooldown).
+ * The returned peak always passes peakLooksFake (or equals entry).
+ */
 export async function estimateMcBoundsFromBirdeye(input: {
   tokenCa: string;
   calledAt: Date;
@@ -147,6 +178,7 @@ export async function estimateMcBoundsFromBirdeye(input: {
     peakMc: null,
     sustained2xWin: false,
     winEligibleSinceIso: null,
+    attempted: false,
   };
   const ca = input.tokenCa.trim();
   if (!isValidSolanaMint(ca)) return empty;
@@ -165,14 +197,14 @@ export async function estimateMcBoundsFromBirdeye(input: {
       interval: "5m",
     });
   }
-  if (!candles.length) return empty;
+  if (!candles.length) return { ...empty, attempted: true };
 
   let since = pickCandlesSinceCall(candles, calledUnix, seconds);
   let entryMc = since[0]!.open;
-  let { peakMc: rawPeak, sustained2xWin, winEligibleSinceIso } = analyzeMcapCandles(since, entryMc);
+  let { peakMc, sustained2xWin, winEligibleSinceIso } = analyzeMcapCandles(since, entryMc);
 
   const ageHours = (Date.now() - input.calledAt.getTime()) / 3_600_000;
-  if (rawPeak <= entryMc * 1.001 && ageHours <= 72 && type === "5m") {
+  if (peakMc <= entryMc * 1.001 && ageHours <= 72 && type === "5m") {
     const fineCandles = await fetchMcapOhlcv({
       tokenCa: ca,
       timeFrom: Math.max(0, calledUnix - 120),
@@ -180,30 +212,36 @@ export async function estimateMcBoundsFromBirdeye(input: {
       interval: "1m",
     });
     if (fineCandles.length) {
-      since = pickCandlesSinceCall(fineCandles, calledUnix, 60);
-      entryMc = since[0]!.open;
-      const refined = analyzeMcapCandles(since, entryMc);
-      if (refined.peakMc > rawPeak) {
-        rawPeak = refined.peakMc;
+      const fineSince = pickCandlesSinceCall(fineCandles, calledUnix, 60);
+      const fineEntry = fineSince[0]!.open;
+      const refined = analyzeMcapCandles(fineSince, fineEntry);
+      /** Adopt 1m entry + peak ONLY when 1m produces a higher trusted (non-fake, non-flat) peak. */
+      if (
+        refined.peakMc > peakMc &&
+        refined.peakMc > fineEntry * 1.001 &&
+        !peakLooksFake(fineEntry, refined.peakMc)
+      ) {
+        since = fineSince;
+        entryMc = fineEntry;
+        peakMc = refined.peakMc;
         sustained2xWin = refined.sustained2xWin;
         winEligibleSinceIso = refined.winEligibleSinceIso;
       }
     }
   }
 
-  if (rawPeak <= entryMc * 1.001) {
-    const wickPeak = peakFromCandleHighs(since, entryMc);
-    if (wickPeak > rawPeak) rawPeak = wickPeak;
+  if (peakMc <= entryMc * 1.001) {
+    const wickPeak = confirmedWickPeak(since, entryMc);
+    if (wickPeak > peakMc) peakMc = wickPeak;
   }
 
   /** Peak from OHLCV only — never fold in live token MC (prevents LUCI-style spikes). */
-  const peakMc = clampPeakMc(entryMc, Math.max(rawPeak, entryMc));
-
   return {
-    entryMc: clampPeakMc(entryMc, entryMc),
-    peakMc,
+    entryMc,
+    peakMc: trustedPeak(entryMc, peakMc),
     sustained2xWin,
     winEligibleSinceIso,
+    attempted: true,
   };
 }
 

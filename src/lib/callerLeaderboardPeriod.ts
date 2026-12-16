@@ -141,12 +141,18 @@ export function aggregateLeaderboardFromCalls(
       byCaller.set(row.caller_id, bucket);
     }
     bucket.published += 1;
+    /**
+     * One definition (same as SQL refresh_caller_stats): rug and high-risk are counted over ALL
+     * published calls and divided by published calls. Win rate / avg peak use measured calls only.
+     * (Previously rugs/high were counted among measured calls but divided by published, so the board
+     * disagreed with caller_stats / the profile — e.g. @axisalpha_ high-risk 1/6 vs 5/6.)
+     */
+    if (row.is_rug) bucket.rugs += 1;
+    if (row.is_high_risk) bucket.high += 1;
     if (measured) {
       const peakMultiple = entry > 0 && !entryLooksUnpriced(entry) ? peak / entry : 0;
       bucket.measured += 1;
       if (row.is_win) bucket.wins += 1;
-      if (row.is_rug) bucket.rugs += 1;
-      if (row.is_high_risk) bucket.high += 1;
       if (peakMultiple > 0) bucket.peakMultiples.push(peakMultiple);
     }
   }

@@ -11,6 +11,8 @@ import {
   fetchBirdeyeTokensBatchWithOutcomes,
 } from "./birdeye.js";
 import { isValidSolanaMint } from "../lib/solanaMint.js";
+import { peakLooksFake } from "../lib/callerUntracked.js";
+import { MARKET_RULES } from "../lib/callerMarketRules.js";
 
 export type CallerPriceSnapshot = BirdeyeTokenSnapshot & {
   poolSelection: "birdeye_token_mcap";
@@ -77,10 +79,19 @@ export async function resolveMcForNewCallerCall(input: {
     currentMc,
   });
   if (bounds.entryMc && bounds.entryMc > 0) entryMc = bounds.entryMc;
+  peakMc = entryMc;
+  /** bounds.peakMc already passes peakLooksFake (birdeyeCallMc). */
   if (bounds.peakMc && bounds.peakMc > 0) peakMc = Math.max(peakMc, bounds.peakMc);
   sustained2xWin = bounds.sustained2xWin;
   winEligibleSinceIso = bounds.winEligibleSinceIso;
 
-  peakMc = Math.max(peakMc, currentMc, entryMc);
+  /** Fold live MC into peak only when it is plausible vs entry and backed by a pool (no LUCI-style token MC). */
+  const liq = snapshot.liquidityUsd;
+  const currentTrusted =
+    currentMc > 0 &&
+    !peakLooksFake(entryMc, currentMc) &&
+    liq !== null &&
+    liq >= MARKET_RULES.minLiquidityUsd;
+  peakMc = Math.max(peakMc, currentTrusted ? currentMc : 0, entryMc);
   return { snapshot, quality, entryMc, peakMc, currentMc, sustained2xWin, winEligibleSinceIso };
 }

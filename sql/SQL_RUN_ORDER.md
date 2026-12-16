@@ -77,7 +77,8 @@ Run **once**, in order (skip any you know you already applied):
 | C7 | **`sql/callers_industry_rules_v7.sql`** among caller stats migrations |
 | C8 | **`sql/callers_alpha_score_v9.sql` — after v7** (softer alpha penalties + refresh stats) |
 | C9 | **`sql/callers_chart_backfill_reset_flat_v10.sql`** — clear mistaken `chart_backfill_attempted_at` on flat peaks (then deploy backend + repair pass) |
-| C10 | **`sql/callers_luci_flat_peak_v11.sql`** — optional one-shot if LUCI fake peaks already stored |
+| C10 | **`sql/callers_luci_flat_peak_v11.sql`** — optional one-shot if LUCI fake peaks already stored (fixed8 code no longer reverses it) |
+| C11 | **`sql/callers_rank_tiebreak_cooldown_v12.sql`** — fixed8: DB rank tie-break = API order, chart cooldown column comment, one PUMPC re-chart |
 | C7 last note | For a **new** callers stats chain on one DB: run **v7**, then **v9** (v9 is the last caller stats migration). |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |

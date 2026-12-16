@@ -1,0 +1,2 @@
+-- DO NOT RUN — Pump Classic mint on scraped data is …Wpumpc (DexScreener pairs exist there).
+-- This file wrongly rewrote mints to …Wpump. Use sql/callers_pumpc_mint_restore.sql instead.

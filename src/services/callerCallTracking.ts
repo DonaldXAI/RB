@@ -1,5 +1,5 @@
 import { config, supabase, throwDb } from "../config.js";
-import { callHit2x, trackingCompleteAgeDays } from "../lib/callerMarketRules.js";
+import { MARKET_RULES, callHit2x, trackingCompleteAgeDays } from "../lib/callerMarketRules.js";
 import {
   isPlaceholderEntryMc,
   mergeMcTracking,
@@ -102,33 +102,58 @@ function qualityFromCallTimeLiquidity(
   return { qualityPassed, isHighRisk };
 }
 
+/**
+ * Can this current MC be used as a peak floor / to raise peak?
+ * No when it fails the fake-peak check vs entry (LUCI: entry ~11.6M, Birdeye token MC ~269.5M),
+ * or when it comes from a live snapshot with no real pool behind it (liquidity missing / under the
+ * market-rules minimum) — token-level MC with no pool is not a tradable price.
+ */
+function currentMcTrustedForPeak(input: {
+  entryMc: number;
+  currentMc: number;
+  liveLiquidityUsd: number | null;
+  fromLiveSnapshot: boolean;
+}): boolean {
+  if (!(input.currentMc > 0)) return false;
+  if (peakLooksFake(input.entryMc, input.currentMc)) return false;
+  if (input.fromLiveSnapshot) {
+    const liq = input.liveLiquidityUsd;
+    if (liq === null || !(liq >= MARKET_RULES.minLiquidityUsd)) return false;
+  }
+  return true;
+}
+
 function sanitizeUntrustedPeak(input: {
   entryMc: number;
   storedPeak: number;
-  currentMc: number;
-  entryLiquidityUsd: number | null;
+  /** Prior DB peak (before this pass), used as fallback when a new peak candidate is fake. */
+  priorPeak: number;
+  /** Entry is unchanged from the DB row, so priorPeak is on the same basis. */
+  entryUnchanged: boolean;
+  /** Current MC only when currentMcTrustedForPeak, else 0. */
+  trustedCurrentMc: number;
   chartReplacedPeak: boolean;
 }): number {
-  const floor = Math.max(
-    input.entryMc,
-    input.currentMc > 0 ? input.currentMc : input.entryMc,
-  );
-  const cap = (peak: number) => clampPeakToCap(input.entryMc, peak);
+  const entry = input.entryMc;
+  const floor = Math.max(entry, input.trustedCurrentMc > 0 ? input.trustedCurrentMc : entry);
+  const cap = (peak: number) => clampPeakToCap(entry, peak);
+  const priorTrusted =
+    input.entryUnchanged && input.priorPeak > 0 && !peakLooksFake(entry, input.priorPeak)
+      ? input.priorPeak
+      : 0;
+
+  /** Chart-derived peaks get the same fake-peak check as everything else (LUCI / クマ). */
+  if (peakLooksFake(entry, input.storedPeak)) {
+    return cap(Math.max(floor, priorTrusted));
+  }
 
   if (input.chartReplacedPeak) {
-    return cap(Math.max(input.storedPeak, input.entryMc));
+    /** Never wipe a real stored peak: keep the higher of chart peak and trusted prior peak. */
+    return cap(Math.max(input.storedPeak, priorTrusted, floor));
   }
 
-  if (peakLooksFake(input.entryMc, input.storedPeak)) {
-    return cap(floor);
-  }
-
-  if (!trustPeakAndWinFromLiquidity(input.entryLiquidityUsd)) {
-    // Low/missing call-time liquidity gates wins, not stored ATH from chart/live.
-    return cap(Math.max(input.storedPeak, floor));
-  }
-
-  return cap(Math.max(floor, input.storedPeak));
+  // Low/missing call-time liquidity gates wins (recomputeWinState), not the stored ATH.
+  return cap(Math.max(input.storedPeak, floor));
 }
 
 function chartBackfillStillNeeded(input: {
@@ -142,18 +167,37 @@ function chartBackfillStillNeeded(input: {
   return callNeedsChartPeakBackfill(input);
 }
 
-function shouldUseChartBackfill(
-  repairPoolMc: boolean,
-  entryMc: number,
-  peakMc: number,
-  currentMc: number,
-  calledAt: Date,
-  chartBackfillAttemptedAt: string | null,
-): boolean {
-  if (repairPoolMc) return true;
-  if (chartBackfillStillNeeded({ entryMc, peakMc, currentMc, calledAt })) return true;
-  if (chartBackfillAttemptedAt) return false;
-  return false;
+function chartRetryCooldownMs(ageDays: number): number {
+  const base = config.CALLER_CHART_RETRY_COOLDOWN_MINUTES * 60_000;
+  /** Completed (past tracking window) calls rarely change: back off 4×. */
+  return ageDays >= trackingCompleteAgeDays() ? base * 4 : base;
+}
+
+function chartAttemptCoolingDown(attemptedAt: string | null, now: Date, ageDays: number): boolean {
+  if (!attemptedAt) return false;
+  const t = Date.parse(attemptedAt);
+  if (!Number.isFinite(t)) return false;
+  return now.getTime() - t < chartRetryCooldownMs(ageDays);
+}
+
+/**
+ * Birdeye OHLCV is requested only when the row still needs it AND the last attempt is older than the
+ * cooldown (flat calls are ~45% of priced calls; previously they hit Birdeye on every pass).
+ * repairPoolMc (admin repair) always re-charts.
+ */
+function shouldUseChartBackfill(input: {
+  repairPoolMc: boolean;
+  entryMc: number;
+  peakMc: number;
+  currentMc: number;
+  calledAt: Date;
+  chartBackfillAttemptedAt: string | null;
+  now: Date;
+  ageDays: number;
+}): boolean {
+  if (input.repairPoolMc) return true;
+  if (!chartBackfillStillNeeded(input)) return false;
+  return !chartAttemptCoolingDown(input.chartBackfillAttemptedAt, input.now, input.ageDays);
 }
 
 function clampPeakToCap(entryMc: number, peakMc: number): number {
@@ -183,6 +227,8 @@ export async function reconcileCallerCallPrices(options?: {
   chartPeaks: number;
   markedUntracked: number;
   fetchFailuresKept: number;
+  /** Untracked rows where DexScreener spot MC was shown as current (entry left untouched). */
+  dexSpotOnly: number;
 }> {
   const maxAgeDays = options?.maxAgeDays ?? 365;
   const repairPoolMc = options?.repairPoolMc === true;
@@ -211,6 +257,7 @@ export async function reconcileCallerCallPrices(options?: {
       chartPeaks: 0,
       markedUntracked: 0,
       fetchFailuresKept: 0,
+      dexSpotOnly: 0,
     };
   }
 
@@ -224,6 +271,7 @@ export async function reconcileCallerCallPrices(options?: {
   let chartPeaks = 0;
   let markedUntracked = 0;
   let fetchFailuresKept = 0;
+  let dexSpotOnly = 0;
   const chartBoundsCache = new Map<string, BirdeyeMcBounds>();
 
   for (const row of list) {
@@ -247,7 +295,7 @@ export async function reconcileCallerCallPrices(options?: {
 
     let priorWinEligible = row.win_eligible_since ? new Date(row.win_eligible_since) : null;
     let chartWinSinceIso: string | null = null;
-    let markChartBackfillAttempted = false;
+    let chartAttemptedThisPass = false;
     let chartReplacedPeak = false;
     let entryLiquidityUsd =
       row.entry_liquidity_usd !== null && row.entry_liquidity_usd !== undefined
@@ -262,6 +310,10 @@ export async function reconcileCallerCallPrices(options?: {
       skippedNoMarket += 1;
     }
 
+    const priorEntryMc = entryMc;
+    const priorPeakMc = peakMc;
+    const priorCurrentMc = currentMc;
+
     if (live) {
       currentMc = live.marketCapUsd;
       if (entryLiquidityUsd === null && live.liquidityUsd !== null) {
@@ -273,17 +325,20 @@ export async function reconcileCallerCallPrices(options?: {
 
     const chartCurrentMc =
       currentMc > 0 ? currentMc : live?.marketCapUsd ?? 1;
-    const useChart = shouldUseChartBackfill(
+    const useChart = shouldUseChartBackfill({
       repairPoolMc,
       entryMc,
       peakMc,
-      chartCurrentMc,
+      currentMc: chartCurrentMc,
       calledAt,
-      row.chart_backfill_attempted_at,
-    );
+      chartBackfillAttemptedAt: row.chart_backfill_attempted_at,
+      now,
+      ageDays,
+    });
 
     if (useChart) {
       const boundsKey = `${ca}:${Math.floor(calledAt.getTime() / 1000)}`;
+      /** Cache every result in-pass, flat/empty included (cross-pass cache = chart_backfill_attempted_at). */
       let bounds: BirdeyeMcBounds | undefined =
         repairPoolMc ? undefined : chartBoundsCache.get(boundsKey);
       if (!bounds) {
@@ -292,41 +347,67 @@ export async function reconcileCallerCallPrices(options?: {
           calledAt,
           currentMc: chartCurrentMc,
         });
-        if (
-          bounds.entryMc &&
-          bounds.entryMc > 0 &&
-          bounds.peakMc &&
-          bounds.peakMc > bounds.entryMc
-        ) {
-          chartBoundsCache.set(boundsKey, bounds);
-        }
+        chartBoundsCache.set(boundsKey, bounds);
       }
-      if (bounds.entryMc && bounds.entryMc > 0) {
-        entryMc = bounds.entryMc;
-        if (bounds.peakMc && bounds.peakMc > bounds.entryMc) {
-          peakMc = clampPeakToCap(entryMc, bounds.peakMc);
+      if (bounds.attempted) chartAttemptedThisPass = true;
+      const chartEntry = bounds.entryMc;
+      if (chartEntry && chartEntry > 0) {
+        const chartPeak = bounds.peakMc ?? 0;
+        const chartPeakTrusted =
+          chartPeak > chartEntry * 1.001 && !peakLooksFake(chartEntry, chartPeak);
+        if (chartPeakTrusted) {
+          entryMc = chartEntry;
+          peakMc = clampPeakToCap(entryMc, chartPeak);
           chartReplacedPeak = true;
           chartPeaks += 1;
+          chartWinSinceIso = bounds.winEligibleSinceIso;
+        } else if (isPlaceholderEntryMc(entryMc) || repairPoolMc) {
+          /** First real call-time entry for a placeholder row (or explicit admin repair). */
+          const keepPrior = repairPoolMc && chartEntry === priorEntryMc;
+          entryMc = chartEntry;
+          peakMc = keepPrior ? Math.max(chartEntry, priorPeakMc) : chartEntry;
+          chartWinSinceIso = bounds.winEligibleSinceIso;
         }
-        chartWinSinceIso = bounds.winEligibleSinceIso;
+        /** Flat/untrusted chart on a row with a real entry: keep stored entry + peak (no churn). */
       }
-    } else if (live) {
+    }
+
+    /**
+     * Current MC trust is judged against the FINAL entry. A fake current (LUCI 269.5M on a 11.6M entry)
+     * is never stored or used as a peak floor; fall back to the prior stored current if that is sane,
+     * otherwise show entry until a trusted price exists.
+     */
+    if (currentMc > 0 && !isPlaceholderEntryMc(entryMc) && peakLooksFake(entryMc, currentMc)) {
+      currentMc =
+        priorCurrentMc > 0 && !peakLooksFake(entryMc, priorCurrentMc)
+          ? priorCurrentMc
+          : entryMc;
+    }
+    const trustedCurrentMc = currentMcTrustedForPeak({
+      entryMc,
+      currentMc,
+      liveLiquidityUsd: live?.liquidityUsd ?? null,
+      fromLiveSnapshot: Boolean(live),
+    })
+      ? currentMc
+      : 0;
+
+    if (!useChart && live && !isPlaceholderEntryMc(entryMc)) {
+      /** Never establish a call-time entry from today's live MC (establishEntryFromLive=false). */
       const merged = mergeMcTracking({
         storedEntry: entryMc,
         storedPeak: peakMc,
-        liveCurrent: currentMc,
+        liveCurrent: trustedCurrentMc,
         calledAt,
-        establishEntryFromLive: isPlaceholderEntryMc(entryMc),
+        establishEntryFromLive: false,
       });
-      entryMc = merged.entryMc;
-      currentMc = merged.currentMc;
       const storedPeakBeforeLive = peakMc;
       peakMc = merged.peakMc;
       if (
         peakInflatedByLiveOnly({
           entryMc,
           storedPeak: storedPeakBeforeLive,
-          liveCurrent: currentMc,
+          liveCurrent: trustedCurrentMc,
           chartReplacedPeak,
         }) ||
         peakLooksFake(entryMc, peakMc)
@@ -335,57 +416,38 @@ export async function reconcileCallerCallPrices(options?: {
       }
     }
 
-    const needsDexEntry =
-      entryLooksUnpriced(entryMc) ||
-      (row.tracking_status === "untracked" && entryMc < MIN_TRACKED_ENTRY_MC_USD);
-    if (needsDexEntry) {
+    /**
+     * Untracked rescue: DexScreener is SPOT only. Show today's MC as current_mc and save the pair,
+     * but never store it as the call-time entry — the row stays untracked (excluded from stats)
+     * until Birdeye OHLCV supplies a real call-time entry.
+     */
+    const needsDexSpot =
+      !live &&
+      (entryLooksUnpriced(entryMc) ||
+        (row.tracking_status === "untracked" && entryMc < MIN_TRACKED_ENTRY_MC_USD));
+    let dexPairAddress: string | null = null;
+    if (needsDexSpot) {
       const dexMc = await fetchDexScreenerMarketCapUsd(ca);
       if (dexMc && dexMc.marketCapUsd > 0) {
-        entryMc = dexMc.marketCapUsd;
         currentMc = dexMc.marketCapUsd;
-        peakMc = Math.max(peakMc, entryMc);
-        if (entryLiquidityUsd === null && dexMc.liquidityUsd !== null) {
-          entryLiquidityUsd = dexMc.liquidityUsd;
-        }
+        dexPairAddress = dexMc.pairAddress;
+        dexSpotOnly += 1;
       }
     }
 
-    if (
-      isPlaceholderEntryMc(Number(row.entry_mc)) &&
-      !entryLooksUnpriced(entryMc) &&
-      chartBackfillStillNeeded({ entryMc, peakMc, currentMc, calledAt })
-    ) {
-      const bounds = await estimateMcBoundsFromBirdeye({
-        tokenCa: ca,
-        calledAt,
-        currentMc: currentMc > 0 ? currentMc : entryMc,
-      });
-      if (bounds.entryMc && bounds.entryMc > 0) {
-        entryMc = bounds.entryMc;
-      }
-      if (bounds.peakMc && bounds.peakMc > entryMc) {
-        peakMc = clampPeakToCap(entryMc, bounds.peakMc);
-        chartReplacedPeak = true;
-        chartPeaks += 1;
-        chartWinSinceIso = bounds.winEligibleSinceIso;
-      }
-    }
-
-    markChartBackfillAttempted =
-      !chartBackfillStillNeeded({
+    if (isPlaceholderEntryMc(entryMc)) {
+      /** Placeholder entry: peak is meaningless, keep it equal to the placeholder. */
+      peakMc = entryMc;
+    } else {
+      peakMc = sanitizeUntrustedPeak({
         entryMc,
-        peakMc,
-        currentMc,
-        calledAt,
+        storedPeak: peakMc,
+        priorPeak: priorPeakMc,
+        entryUnchanged: entryMc === priorEntryMc,
+        trustedCurrentMc,
+        chartReplacedPeak,
       });
-
-    peakMc = sanitizeUntrustedPeak({
-      entryMc,
-      storedPeak: peakMc,
-      currentMc,
-      entryLiquidityUsd,
-      chartReplacedPeak,
-    });
+    }
 
     const callTimeQuality = qualityFromCallTimeLiquidity(entryLiquidityUsd, entryMc);
     isHighRisk = callTimeQuality.isHighRisk;
@@ -426,16 +488,10 @@ export async function reconcileCallerCallPrices(options?: {
       entry_mc: entryMc,
       peak_mc: peakMc,
       current_mc: currentMc,
-      chart_backfill_attempted_at: (() => {
-        if (markChartBackfillAttempted) return now.toISOString();
-        if (
-          row.chart_backfill_attempted_at &&
-          chartBackfillStillNeeded({ entryMc, peakMc, currentMc, calledAt })
-        ) {
-          return null;
-        }
-        return row.chart_backfill_attempted_at;
-      })(),
+      /** Set whenever Birdeye OHLCV was requested; never cleared here (drives the retry cooldown). */
+      chart_backfill_attempted_at: chartAttemptedThisPass
+        ? now.toISOString()
+        : row.chart_backfill_attempted_at,
       win_eligible_since: isRug || untrackedRow ? null : win.winEligibleSince?.toISOString() ?? null,
       is_win: untrackedRow ? false : win.isWin,
       is_rug: untrackedRow ? false : isRug,
@@ -451,6 +507,7 @@ export async function reconcileCallerCallPrices(options?: {
       patchBody.entry_liquidity_usd = entryLiquidityUsd;
     }
     if (live?.pairAddress) patchBody.pair_address = live.pairAddress;
+    else if (dexPairAddress && !row.pair_address) patchBody.pair_address = dexPairAddress;
 
     const patch = await supabase.from("caller_calls").update(patchBody).eq("id", row.id);
     if (patch.error) {
@@ -466,7 +523,7 @@ export async function reconcileCallerCallPrices(options?: {
   }
   if (touchedCallers.size) await refreshAllCallerRanksDb();
 
-  return { updated, skippedNoMarket, errors, restored, chartPeaks, markedUntracked, fetchFailuresKept };
+  return { updated, skippedNoMarket, errors, restored, chartPeaks, markedUntracked, fetchFailuresKept, dexSpotOnly };
 }
 
 export async function updateTrackingCallerCalls(): Promise<{ updated: number; errors: number }> {

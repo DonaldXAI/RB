@@ -77,6 +77,8 @@ const EnvSchema = z.object({
   CALLER_WIN_PEAK_MULTIPLE: z.coerce.number().positive().default(2),
   /** Days to track peak MC before marking call completed. */
   CALLER_TRACKING_DAYS: z.coerce.number().int().positive().default(7),
+  /** Minimum minutes between Birdeye OHLCV re-chart attempts for a flat / unpriced call (x4 after tracking window). */
+  CALLER_CHART_RETRY_COOLDOWN_MINUTES: z.coerce.number().int().positive().default(360),
   /** Leaderboard rank requires at least this many measured calls (market norm ~5). */
   CALLER_MIN_QUALITY_CALLS_FOR_RANK: z.coerce.number().int().positive().default(5),
   MIN_DAYS_VERIFIED_BEFORE_PAYOUT: z.coerce.number().int().min(0).max(30).default(1),
@@ -197,6 +199,7 @@ function loadConfig() {
     CALLER_WIN_SUSTAIN_MINUTES: data.CALLER_WIN_SUSTAIN_MINUTES,
     CALLER_WIN_PEAK_MULTIPLE: data.CALLER_WIN_PEAK_MULTIPLE,
     CALLER_TRACKING_DAYS: data.CALLER_TRACKING_DAYS,
+    CALLER_CHART_RETRY_COOLDOWN_MINUTES: data.CALLER_CHART_RETRY_COOLDOWN_MINUTES,
     CALLER_MIN_QUALITY_CALLS_FOR_RANK: data.CALLER_MIN_QUALITY_CALLS_FOR_RANK,
     callersModuleEnabled: Boolean(
       RHIVE_MINT_ADDRESS && data.RHIVE_CALLER_BOND_ESCROW_WALLET?.trim(),
