@@ -305,7 +305,7 @@ async function main(): Promise<void> {
     const quality = evaluateQuality(dex);
     const { symbol, name } = resolveTokenLabels(call.ca, call.symbol, call.name, dex);
     const bondSig = seedBondSignature(call.postId || call.postUrl);
-    const seedEntryMc = dex.marketCapUsd;
+    const placeholderEntryMc = 1;
 
     lines.push(
       `insert into public.caller_calls (`,
@@ -317,8 +317,8 @@ async function main(): Promise<void> {
       `select c.id,`,
       `  ${sqlLiteral(call.ca)}, ${sqlLiteral(symbol)}, ${sqlLiteral(name)},`,
       `  ${sqlLiteral(call.postUrl)}, ${sqlLiteral(call.calledAt)}::timestamptz,`,
-      `  ${sqlLiteral(dex.pairAddress)}, ${seedEntryMc}, ${dex.liquidityUsd ?? "null"},`,
-      `  0, ${seedEntryMc},`,
+      `  ${sqlLiteral(dex.pairAddress)}, ${placeholderEntryMc}, ${dex.liquidityUsd ?? "null"},`,
+      `  0, ${placeholderEntryMc},`,
       `  ${quality.qualityPassed}, ${quality.isHighRisk}, 'published', 'tracking',`,
       `  ${sqlLiteral(bondSig)}, null, 'returned', false`,
       `from public.callers c`,

@@ -90,17 +90,47 @@ async function loadUnrankedCallerRoster(): Promise<ReturnType<typeof mapCallerRo
     .filter(Boolean) as ReturnType<typeof mapCallerRow>[];
 }
 
+async function loadUnrankedCallerRosterInPeriod(
+  period: LeaderboardPeriodId,
+): Promise<ReturnType<typeof mapCallerRow>[]> {
+  const cutoff = leaderboardPeriodCutoffIso(period);
+  let callQuery = supabase
+    .from("caller_calls")
+    .select("caller_id")
+    .eq("moderation_status", "published")
+    .eq("is_demo", false);
+  if (cutoff) callQuery = callQuery.gte("called_at", cutoff);
+  const calls = await callQuery.limit(5000);
+  if (calls.error) throwDb(calls.error, "load period caller ids");
+  const ids = [...new Set((calls.data ?? []).map((r) => r.caller_id as string))];
+  if (!ids.length) return [];
+
+  const row = await supabase
+    .from("caller_stats")
+    .select("*, callers!inner(*)")
+    .in("caller_id", ids)
+    .order("total_calls", { ascending: false })
+    .limit(100);
+  if (row.error) throwDb(row.error, "load period unranked caller roster");
+
+  return (row.data ?? [])
+    .map((r) => {
+      const caller = r.callers as Record<string, unknown>;
+      if (!includeDemoRows() && caller.is_demo === true) return null;
+      if (caller.is_hidden === true) return null;
+      return mapCallerRow(caller, r as Record<string, unknown>);
+    })
+    .filter(Boolean) as ReturnType<typeof mapCallerRow>[];
+}
+
 async function loadPeriodLeaderboard(period: LeaderboardPeriodId): Promise<ReturnType<typeof mapCallerRow>[]> {
   const cutoff = leaderboardPeriodCutoffIso(period);
   let query = supabase
     .from("caller_calls")
     .select(
-      "caller_id, entry_mc, peak_mc, is_win, is_rug, is_high_risk, callers!inner(*)",
+      "caller_id, entry_mc, peak_mc, is_win, is_rug, is_high_risk, quality_passed, tracking_status, callers!inner(*)",
     )
     .eq("moderation_status", "published")
-    .eq("quality_passed", true)
-    .neq("tracking_status", "untracked")
-    .gte("entry_mc", 5000)
     .eq("is_demo", false);
 
   if (cutoff) query = query.gte("called_at", cutoff);
@@ -108,7 +138,12 @@ async function loadPeriodLeaderboard(period: LeaderboardPeriodId): Promise<Retur
   const row = await query.limit(5000);
   if (row.error) throwDb(row.error, "load caller calls for period leaderboard");
 
-  return aggregateLeaderboardFromCalls((row.data ?? []) as unknown as Parameters<typeof aggregateLeaderboardFromCalls>[0]);
+  const aggregated = aggregateLeaderboardFromCalls(
+    (row.data ?? []) as unknown as Parameters<typeof aggregateLeaderboardFromCalls>[0],
+  );
+  if (aggregated.length) return aggregated;
+
+  return loadUnrankedCallerRosterInPeriod(period);
 }
 
 export async function loadCallerLeaderboardEntries(

@@ -78,27 +78,38 @@ function pickCandlesSinceCall(candles: McapCandle[], calledUnix: number, interva
   return since.length ? since : candles.filter((c) => c.ts <= calledUnix).slice(-1);
 }
 
+function closeSpike(candles: McapCandle[], index: number): boolean {
+  const c = candles[index]!;
+  const prev = candles[index - 1];
+  const next = candles[index + 1];
+  if (!next) return false;
+  const baseline = prev?.close ?? c.open;
+  if (!(baseline > 0)) return false;
+  return c.close > baseline * 2.5 && next.close < c.close * 0.45;
+}
+
 function analyzeMcapCandles(candles: McapCandle[], entryMc: number): {
   peakMc: number;
   sustained2xWin: boolean;
   winEligibleSinceIso: string | null;
 } {
   const doubleThreshold = entryMc * 2;
-  let peakClose = 0;
-  let peakSustainedHigh = 0;
+  let peakClose = entryMc;
+  let peakSustainedHigh = entryMc;
   let first2xCloseIso: string | null = null;
 
   for (let i = 0; i < candles.length; i += 1) {
     const c = candles[i]!;
-    peakClose = Math.max(peakClose, c.close);
-
     const next = candles[i + 1];
     const wickOk =
       c.high <= c.close * 1.15 || (next !== undefined && next.close >= c.high * 0.45);
     if (wickOk && c.high > peakSustainedHigh) peakSustainedHigh = c.high;
 
-    if (!first2xCloseIso && c.close >= doubleThreshold) {
-      first2xCloseIso = new Date(c.ts * 1000).toISOString();
+    if (!closeSpike(candles, i)) {
+      peakClose = Math.max(peakClose, c.close);
+      if (!first2xCloseIso && c.close >= doubleThreshold) {
+        first2xCloseIso = new Date(c.ts * 1000).toISOString();
+      }
     }
   }
 
@@ -129,7 +140,7 @@ export async function estimateMcBoundsFromBirdeye(input: {
     winEligibleSinceIso: null,
   };
   const ca = input.tokenCa.trim();
-  if (!isValidSolanaMint(ca) || !(input.currentMc > 0)) return empty;
+  if (!isValidSolanaMint(ca)) return empty;
 
   const calledUnix = Math.floor(input.calledAt.getTime() / 1000);
   const { type, seconds } = intervalForCall(input.calledAt);
@@ -150,7 +161,8 @@ export async function estimateMcBoundsFromBirdeye(input: {
   const since = pickCandlesSinceCall(candles, calledUnix, seconds);
   const entryMc = since[0]!.open;
   const { peakMc: rawPeak, sustained2xWin, winEligibleSinceIso } = analyzeMcapCandles(since, entryMc);
-  let peakMc = clampPeakMc(entryMc, Math.max(rawPeak, entryMc, input.currentMc));
+  const liveHint = input.currentMc > 0 ? input.currentMc : 0;
+  let peakMc = clampPeakMc(entryMc, Math.max(rawPeak, entryMc, liveHint));
 
   return {
     entryMc: clampPeakMc(entryMc, entryMc),

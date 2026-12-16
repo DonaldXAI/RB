@@ -1,6 +1,7 @@
 import { HttpError } from "../config.js";
 import { includeDemoRows, mapCallerRow } from "./callerPublicApi.js";
 import { callerMeetsRankGate } from "./callerRankGates.js";
+import { callCountsAsMeasured, entryLooksUnpriced } from "./callerUntracked.js";
 
 export type LeaderboardPeriodId =
   | "30m"
@@ -88,6 +89,8 @@ type CallRow = {
   is_win: boolean;
   is_rug: boolean;
   is_high_risk: boolean;
+  quality_passed: boolean;
+  tracking_status: string;
   callers: CallerJoin;
 };
 
@@ -98,7 +101,8 @@ export function aggregateLeaderboardFromCalls(
     string,
     {
       caller: CallerJoin;
-      total: number;
+      published: number;
+      measured: number;
       wins: number;
       rugs: number;
       high: number;
@@ -113,25 +117,41 @@ export function aggregateLeaderboardFromCalls(
 
     const entry = Number(row.entry_mc);
     const peak = Number(row.peak_mc);
-    const peakMultiple = entry > 0 ? peak / entry : 0;
+    const measured = callCountsAsMeasured({
+      entryMc: entry,
+      qualityPassed: row.quality_passed === true,
+      trackingStatus: String(row.tracking_status ?? ""),
+    });
 
     let bucket = byCaller.get(row.caller_id);
     if (!bucket) {
-      bucket = { caller, total: 0, wins: 0, rugs: 0, high: 0, peakMultiples: [] };
+      bucket = {
+        caller,
+        published: 0,
+        measured: 0,
+        wins: 0,
+        rugs: 0,
+        high: 0,
+        peakMultiples: [],
+      };
       byCaller.set(row.caller_id, bucket);
     }
-    bucket.total += 1;
-    if (row.is_win) bucket.wins += 1;
-    if (row.is_rug) bucket.rugs += 1;
-    if (row.is_high_risk) bucket.high += 1;
-    bucket.peakMultiples.push(peakMultiple);
+    bucket.published += 1;
+    if (measured) {
+      const peakMultiple = entry > 0 && !entryLooksUnpriced(entry) ? peak / entry : 0;
+      bucket.measured += 1;
+      if (row.is_win) bucket.wins += 1;
+      if (row.is_rug) bucket.rugs += 1;
+      if (row.is_high_risk) bucket.high += 1;
+      if (peakMultiple > 0) bucket.peakMultiples.push(peakMultiple);
+    }
   }
 
   const entries = [...byCaller.values()].map((b) => {
-    const total = b.total;
-    const winRate = total > 0 ? (b.wins / total) * 100 : 0;
-    const rugRate = total > 0 ? (b.rugs / total) * 100 : 0;
-    const highRiskRate = total > 0 ? (b.high / total) * 100 : 0;
+    const measured = b.measured;
+    const winRate = measured > 0 ? (b.wins / measured) * 100 : 0;
+    const rugRate = b.published > 0 ? (b.rugs / b.published) * 100 : 0;
+    const highRiskRate = b.published > 0 ? (b.high / b.published) * 100 : 0;
     const avgPeak =
       b.peakMultiples.length > 0
         ? b.peakMultiples.reduce((sum, n) => sum + n, 0) / b.peakMultiples.length
@@ -139,13 +159,15 @@ export function aggregateLeaderboardFromCalls(
     const alphaScore = computeCallerAlphaScore({
       winRate,
       avgPeakMultiple: avgPeak,
-      totalCalls: total,
+      totalCalls: measured,
       rugRate,
       highRiskRate,
     });
+    const meetsRank = callerMeetsRankGate(measured);
     return {
       row: mapCallerRow(b.caller, {
-        total_calls: total,
+        total_calls: b.published,
+        quality_calls: measured,
         win_rate: winRate,
         avg_peak_multiple: avgPeak,
         rug_rate: rugRate,
@@ -154,26 +176,52 @@ export function aggregateLeaderboardFromCalls(
         rank: null,
       }),
       alphaScore,
-      total,
+      published: b.published,
+      measured,
+      meetsRank,
     };
   });
 
   const ranked = entries
-    .filter((e) => callerMeetsRankGate(e.total))
+    .filter((e) => e.meetsRank)
     .sort((a, b) => {
       if (b.alphaScore !== a.alphaScore) return b.alphaScore - a.alphaScore;
-      if (b.total !== a.total) return b.total - a.total;
+      if (b.measured !== a.measured) return b.measured - a.measured;
       return a.row.handle.localeCompare(b.row.handle);
     });
 
-  return ranked.map((e, i) => ({
+  const unranked = entries
+    .filter((e) => !e.meetsRank)
+    .sort((a, b) => {
+      if (b.published !== a.published) return b.published - a.published;
+      return a.row.handle.localeCompare(b.row.handle);
+    });
+
+  let rank = 0;
+  const rankedRows = ranked.map((e) => {
+    rank += 1;
+    return {
+      ...e.row,
+      stats: e.row.stats
+        ? {
+            ...e.row.stats,
+            rank,
+            qualifyingCalls: e.measured,
+          }
+        : null,
+    };
+  });
+
+  const unrankedRows = unranked.map((e) => ({
     ...e.row,
     stats: e.row.stats
       ? {
           ...e.row.stats,
-          rank: i + 1,
-          qualifyingCalls: e.total,
+          rank: null,
+          qualifyingCalls: e.measured,
         }
       : null,
   }));
+
+  return [...rankedRows, ...unrankedRows];
 }

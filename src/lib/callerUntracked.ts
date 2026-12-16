@@ -21,3 +21,18 @@ export function peakLooksFake(entryMc: number, peakMc: number): boolean {
   const mult = peakMc / entryMc;
   return mult > config.CALLER_MAX_PEAK_MULTIPLE;
 }
+
+/** Peak / win from OHLCV are not trusted when the pool had ~no liquidity at call time. */
+export function trustPeakAndWinFromLiquidity(entryLiquidityUsd: number | null | undefined): boolean {
+  if (entryLiquidityUsd === null || entryLiquidityUsd === undefined) return false;
+  return entryLiquidityUsd >= config.CALLER_MIN_POOL_LIQUIDITY_USD;
+}
+
+export function callCountsAsMeasured(input: {
+  entryMc: number;
+  qualityPassed: boolean;
+  trackingStatus: string;
+}): boolean {
+  if (input.trackingStatus === "untracked") return false;
+  return countsForLeaderboardStats(input.entryMc, input.qualityPassed);
+}

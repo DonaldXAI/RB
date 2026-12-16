@@ -4,12 +4,12 @@ import {
   isPlaceholderEntryMc,
   mergeMcTracking,
 } from "../lib/callerMcMath.js";
-import { evaluateCallerMarketQuality } from "./birdeye.js";
 import { fetchCallerPriceOutcomes } from "./callerPriceTracker.js";
 import {
   MIN_TRACKED_ENTRY_MC_USD,
   entryLooksUnpriced,
   peakLooksFake,
+  trustPeakAndWinFromLiquidity,
 } from "../lib/callerUntracked.js";
 import {
   callNeedsChartPeakBackfill,
@@ -39,6 +39,7 @@ type CallRow = {
   moderation_status: string;
   reject_reason: string | null;
   chart_backfill_attempted_at: string | null;
+  entry_liquidity_usd: number | null;
 };
 
 export { isPlaceholderEntryMc } from "../lib/callerMcMath.js";
@@ -67,17 +68,57 @@ function recomputeWinState(input: {
   peakMc: number;
   winEligibleSince: Date | null;
   isRug: boolean;
+  entryLiquidityUsd: number | null;
 }): { winEligibleSince: Date | null; isWin: boolean } {
   if (input.isRug) {
     return { winEligibleSince: null, isWin: false };
   }
   const measured =
     input.entryMc >= MIN_TRACKED_ENTRY_MC_USD && !entryLooksUnpriced(input.entryMc);
-  const isWin = measured && callHit2x(input.entryMc, input.peakMc, false);
+  const trustedPeak = trustPeakAndWinFromLiquidity(input.entryLiquidityUsd);
+  const isWin =
+    measured &&
+    trustedPeak &&
+    callHit2x(input.entryMc, input.peakMc, false);
   return {
     winEligibleSince: isWin ? input.winEligibleSince : null,
     isWin,
   };
+}
+
+function qualityFromCallTimeLiquidity(
+  entryLiquidityUsd: number | null,
+  entryMc: number,
+): { qualityPassed: boolean; isHighRisk: boolean } {
+  const minLiqRank = config.CALLER_MIN_POOL_LIQUIDITY_USD;
+  const minLiqIngest = config.CALLER_MIN_LIQUIDITY_USD;
+  const entryOk =
+    entryMc >= MIN_TRACKED_ENTRY_MC_USD && !entryLooksUnpriced(entryMc);
+  const qualityPassed =
+    entryLiquidityUsd !== null && entryLiquidityUsd >= minLiqRank && entryOk;
+  const isHighRisk = entryLiquidityUsd === null || entryLiquidityUsd < minLiqIngest;
+  return { qualityPassed, isHighRisk };
+}
+
+function sanitizeUntrustedPeak(input: {
+  entryMc: number;
+  storedPeak: number;
+  currentMc: number;
+  entryLiquidityUsd: number | null;
+  chartReplacedPeak: boolean;
+}): number {
+  const floor = Math.max(
+    input.entryMc,
+    input.currentMc > 0 ? input.currentMc : input.entryMc,
+  );
+  if (!trustPeakAndWinFromLiquidity(input.entryLiquidityUsd)) {
+    return clampPeakToCap(input.entryMc, floor);
+  }
+  let peak = input.storedPeak;
+  if (!input.chartReplacedPeak && peakLooksFake(input.entryMc, peak)) {
+    peak = floor;
+  }
+  return clampPeakToCap(input.entryMc, Math.max(floor, peak));
 }
 
 function shouldUseChartBackfill(
@@ -131,7 +172,7 @@ export async function reconcileCallerCallPrices(options?: {
   const rows = await supabase
     .from("caller_calls")
     .select(
-      "id, caller_id, token_ca, token_symbol, token_name, entry_mc, peak_mc, current_mc, called_at, win_eligible_since, is_win, is_rug, is_high_risk, quality_passed, tracking_status, bond_tx_signature, pair_address, moderation_status, reject_reason, chart_backfill_attempted_at",
+      "id, caller_id, token_ca, token_symbol, token_name, entry_mc, peak_mc, current_mc, called_at, win_eligible_since, is_win, is_rug, is_high_risk, quality_passed, tracking_status, bond_tx_signature, pair_address, moderation_status, reject_reason, chart_backfill_attempted_at, entry_liquidity_usd",
     )
     .eq("is_demo", false)
     .gte("called_at", cutoff)
@@ -187,88 +228,87 @@ export async function reconcileCallerCallPrices(options?: {
     let priorWinEligible = row.win_eligible_since ? new Date(row.win_eligible_since) : null;
     let chartWinSinceIso: string | null = null;
     let chartBackfillSucceededThisRun = false;
+    let chartReplacedPeak = false;
+    let entryLiquidityUsd =
+      row.entry_liquidity_usd !== null && row.entry_liquidity_usd !== undefined
+        ? Number(row.entry_liquidity_usd)
+        : null;
 
     const live = outcome?.status === "ok" ? outcome.snapshot : undefined;
-
     if (outcome?.status === "transport_error") {
       fetchFailuresKept += 1;
+    }
+    if (!live && outcome?.status !== "transport_error") {
       skippedNoMarket += 1;
-      const trackingStatus = resolveTrackingStatus({
-        entryMc,
-        priorStatus: row.tracking_status,
-        ageDays,
-      });
-      if (trackingStatus !== row.tracking_status) {
-        const patch = await supabase
-          .from("caller_calls")
-          .update({ tracking_status: trackingStatus })
-          .eq("id", row.id);
-        if (patch.error) errors += 1;
-        else {
-          updated += 1;
-          touchedCallers.add(row.caller_id);
-        }
-      }
-      continue;
     }
 
-    if (!live) {
-      skippedNoMarket += 1;
-    } else {
+    if (live) {
       currentMc = live.marketCapUsd;
-      const useChart = shouldUseChartBackfill(
-        repairPoolMc,
-        entryMc,
-        peakMc,
-        currentMc,
-        calledAt,
-        row.chart_backfill_attempted_at,
-      );
-
-      if (useChart) {
-        const boundsKey = `${ca}:${Math.floor(calledAt.getTime() / 1000)}`;
-        let bounds = chartBoundsCache.get(boundsKey);
-        if (!bounds) {
-          bounds = await estimateMcBoundsFromBirdeye({
-            tokenCa: ca,
-            calledAt,
-            currentMc,
-          });
-          if (bounds.entryMc && bounds.entryMc > 0) {
-            chartBoundsCache.set(boundsKey, bounds);
-          }
-        }
-        if (bounds.entryMc && bounds.entryMc > 0) {
-          chartBackfillSucceededThisRun = true;
-          entryMc = bounds.entryMc;
-          if (bounds.peakMc && bounds.peakMc > 0) {
-            peakMc = clampPeakToCap(entryMc, Math.max(bounds.peakMc, currentMc));
-            chartPeaks += 1;
-          }
-          chartWinSinceIso = bounds.winEligibleSinceIso;
-        }
-      } else {
-        const merged = mergeMcTracking({
-          storedEntry: entryMc,
-          storedPeak: peakMc,
-          liveCurrent: currentMc,
-          calledAt,
-          establishEntryFromLive: isPlaceholderEntryMc(entryMc),
-        });
-        entryMc = merged.entryMc;
-        peakMc = merged.peakMc;
-        currentMc = merged.currentMc;
+      if (entryLiquidityUsd === null && live.liquidityUsd !== null) {
+        entryLiquidityUsd = live.liquidityUsd;
       }
-
-      peakMc = clampPeakToCap(entryMc, Math.max(peakMc, currentMc, entryMc));
-
-      const quality = evaluateCallerMarketQuality(live);
-      isHighRisk = quality.isHighRisk;
-      qualityPassed =
-        quality.qualityPassed && entryMc >= 5_000 && !entryLooksUnpriced(entryMc);
       if (live.symbol && !(tokenSymbol?.trim())) tokenSymbol = live.symbol;
       if (live.name && !(tokenName?.trim())) tokenName = live.name;
     }
+
+    const chartCurrentMc =
+      currentMc > 0 ? currentMc : live?.marketCapUsd ?? 1;
+    const useChart = shouldUseChartBackfill(
+      repairPoolMc,
+      entryMc,
+      peakMc,
+      chartCurrentMc,
+      calledAt,
+      row.chart_backfill_attempted_at,
+    );
+
+    if (useChart) {
+      const boundsKey = `${ca}:${Math.floor(calledAt.getTime() / 1000)}`;
+      let bounds = chartBoundsCache.get(boundsKey);
+      if (!bounds) {
+        bounds = await estimateMcBoundsFromBirdeye({
+          tokenCa: ca,
+          calledAt,
+          currentMc: chartCurrentMc,
+        });
+        if (bounds.entryMc && bounds.entryMc > 0) {
+          chartBoundsCache.set(boundsKey, bounds);
+        }
+      }
+      if (bounds.entryMc && bounds.entryMc > 0) {
+        chartBackfillSucceededThisRun = true;
+        entryMc = bounds.entryMc;
+        if (bounds.peakMc && bounds.peakMc > 0) {
+          peakMc = clampPeakToCap(entryMc, Math.max(bounds.peakMc, chartCurrentMc));
+          chartReplacedPeak = true;
+          chartPeaks += 1;
+        }
+        chartWinSinceIso = bounds.winEligibleSinceIso;
+      }
+    } else if (live) {
+      const merged = mergeMcTracking({
+        storedEntry: entryMc,
+        storedPeak: peakMc,
+        liveCurrent: currentMc,
+        calledAt,
+        establishEntryFromLive: isPlaceholderEntryMc(entryMc),
+      });
+      entryMc = merged.entryMc;
+      peakMc = merged.peakMc;
+      currentMc = merged.currentMc;
+    }
+
+    peakMc = sanitizeUntrustedPeak({
+      entryMc,
+      storedPeak: peakMc,
+      currentMc,
+      entryLiquidityUsd,
+      chartReplacedPeak,
+    });
+
+    const callTimeQuality = qualityFromCallTimeLiquidity(entryLiquidityUsd, entryMc);
+    isHighRisk = callTimeQuality.isHighRisk;
+    qualityPassed = callTimeQuality.qualityPassed;
 
     const trackingStatus = resolveTrackingStatus({
       entryMc,
@@ -298,6 +338,7 @@ export async function reconcileCallerCallPrices(options?: {
       peakMc,
       winEligibleSince: winEligibleSinceInput,
       isRug,
+      entryLiquidityUsd,
     });
 
     const patchBody: Record<string, unknown> = {
@@ -318,10 +359,10 @@ export async function reconcileCallerCallPrices(options?: {
       moderation_status: live ? "published" : moderationStatus,
       reject_reason: live ? null : row.reject_reason,
     };
-    if (live) {
-      patchBody.entry_liquidity_usd = live.liquidityUsd;
-      if (live.pairAddress) patchBody.pair_address = live.pairAddress;
+    if (entryLiquidityUsd !== null) {
+      patchBody.entry_liquidity_usd = entryLiquidityUsd;
     }
+    if (live?.pairAddress) patchBody.pair_address = live.pairAddress;
 
     const patch = await supabase.from("caller_calls").update(patchBody).eq("id", row.id);
     if (patch.error) {

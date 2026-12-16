@@ -6,6 +6,11 @@
 |------|--------|
 | Chart when `peak_mc === entry_mc` (current may differ; Squirrel/BI/BEAT) | `birdeyeCallMc.ts` `callNeedsChartPeakBackfill` |
 | One-shot OHLCV backfill (`chart_backfill_attempted_at` only on chart entry) | `callerCallTracking.ts` + `sql/callers_chart_backfill_attempted_v8.sql` |
+| Timed leaderboard lists all callers in window; rank blank until 5 measured | `callerLeaderboard.ts`, `callerLeaderboardPeriod.ts` |
+| Peak cap + fake peak discard without live Birdeye; chart without live snapshot | `callerCallTracking.ts`, `birdeyeCallMc.ts` |
+| OHLCV close spike filter; peak/win require call-time liquidity | `birdeyeCallMc.ts`, `callerUntracked.ts` |
+| `quality_passed` / `entry_liquidity_usd` frozen at call time | `callerCallTracking.ts` |
+| Re-import seeds entry placeholder until chart | `import-callers-launch.ts` |
 | Chart Dex flat rows (entry=peak=current) | same `callNeedsChartPeakBackfill` |
 | New seed: `peak_mc = 0`, `current_mc = entry` | `scripts/import-callers-launch.ts` |
 | Fake peaks when entry < $5k (LAURA, クマ) | `callerUntracked.ts` `peakLooksFake` |
