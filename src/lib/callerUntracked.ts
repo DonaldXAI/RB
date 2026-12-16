@@ -19,7 +19,11 @@ export function countsForLeaderboardStats(entryMc: number, qualityPassed: boolea
 export function peakLooksFake(entryMc: number, peakMc: number): boolean {
   if (!(entryMc > 0) || !(peakMc > 0)) return false;
   const mult = peakMc / entryMc;
-  return mult > config.CALLER_MAX_PEAK_MULTIPLE;
+  if (mult > config.CALLER_MAX_PEAK_MULTIPLE) return true;
+  /** OHLCV wicks on micro-cap entries (e.g. 121× on ~$1.5k entry) */
+  if (entryMc < 10_000 && mult > 50) return true;
+  if (entryMc < 3_000 && mult > 35) return true;
+  return false;
 }
 
 /** Peak / win from OHLCV are not trusted when the pool had ~no liquidity at call time. */

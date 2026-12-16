@@ -15,6 +15,7 @@ import { resolveRhiveTierForWallet } from "../services/rhiveBalance.js";
 import { notifyCallerAdmin } from "../services/callerAdminNotify.js";
 import { loadCallerLeaderboardEntries } from "../services/callerLeaderboard.js";
 import {
+  DEFAULT_LEADERBOARD_PERIOD,
   LEADERBOARD_PERIODS,
   leaderboardPeriodMeta,
   parseLeaderboardPeriod,
@@ -53,6 +54,7 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
       winSustainAuditOnly: true,
     },
     leaderboardPeriods: LEADERBOARD_PERIODS,
+    defaultLeaderboardPeriod: DEFAULT_LEADERBOARD_PERIOD,
     disclaimer:
       "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and token market cap via Birdeye.",
     trackingNote:
@@ -109,6 +111,11 @@ router.get("/leaderboard", attachOptionalUser, callersReadLimiter, async (req, r
     });
     const measurementPending =
       entries.length > 0 && entries.every((e) => (e.stats?.rank ?? null) === null);
+    const rankedCallerCount = entries.filter((e) => (e.stats?.rank ?? null) !== null).length;
+    const maxAlphaScore = entries.reduce(
+      (max, e) => Math.max(max, e.stats?.alphaScore ?? 0),
+      0,
+    );
 
     res.json({
       ok: true,
@@ -116,6 +123,12 @@ router.get("/leaderboard", attachOptionalUser, callersReadLimiter, async (req, r
       periodLabel: periodMeta.label,
       alphaPro,
       measurementPending,
+      /** Rows are sorted by alpha score (desc). Ranked rows have non-null stats.rank. */
+      leaderboardSort: "alpha_score_desc",
+      rankedCallerCount,
+      maxAlphaScore: maxAlphaScore > 0 ? maxAlphaScore : null,
+      /** Plot Strength + Alpha leaders from entries sorted by alpha — not board row index. */
+      chartLeaderCount: 8,
       entries,
     });
   } catch (error) {

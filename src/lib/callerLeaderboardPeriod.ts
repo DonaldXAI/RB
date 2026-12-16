@@ -20,7 +20,10 @@ export type LeaderboardPeriodMeta = {
   cacheSeconds: number;
 };
 
+export const DEFAULT_LEADERBOARD_PERIOD: LeaderboardPeriodId = "all";
+
 export const LEADERBOARD_PERIODS: LeaderboardPeriodMeta[] = [
+  { id: "all", label: "All", cacheSeconds: 45 },
   { id: "30m", label: "30m", cacheSeconds: 15 },
   { id: "1h", label: "1h", cacheSeconds: 20 },
   { id: "4h", label: "4h", cacheSeconds: 30 },
@@ -28,7 +31,6 @@ export const LEADERBOARD_PERIODS: LeaderboardPeriodMeta[] = [
   { id: "24h", label: "24h", cacheSeconds: 40 },
   { id: "7d", label: "7d", cacheSeconds: 45 },
   { id: "30d", label: "30d", cacheSeconds: 60 },
-  { id: "all", label: "All", cacheSeconds: 45 },
 ];
 
 const PERIOD_MS: Record<Exclude<LeaderboardPeriodId, "all">, number> = {
@@ -42,7 +44,7 @@ const PERIOD_MS: Record<Exclude<LeaderboardPeriodId, "all">, number> = {
 };
 
 export function parseLeaderboardPeriod(raw: string | undefined): LeaderboardPeriodId {
-  const normalized = (raw ?? "all").trim().toLowerCase();
+  const normalized = (raw ?? DEFAULT_LEADERBOARD_PERIOD).trim().toLowerCase();
   const aliases: Record<string, LeaderboardPeriodId> = {
     "7d": "7d",
     "24h": "24h",
@@ -63,7 +65,7 @@ export function leaderboardPeriodCutoffIso(id: LeaderboardPeriodId): string | nu
   return new Date(Date.now() - PERIOD_MS[id]).toISOString();
 }
 
-/** Matches public.compute_alpha_score in sql/callers_v1_hardening.sql */
+/** Matches public.compute_alpha_score (sql/callers_v1_hardening.sql + callers_alpha_score_v9.sql) */
 export function computeCallerAlphaScore(input: {
   winRate: number;
   avgPeakMultiple: number;
@@ -71,12 +73,14 @@ export function computeCallerAlphaScore(input: {
   rugRate: number;
   highRiskRate: number;
 }): number {
+  const rugPenalty = Math.min(input.rugRate, 100) * 0.15;
+  const highPenalty = Math.min(input.highRiskRate, 100) * 0.1;
   const score =
     input.winRate * 0.45 +
     Math.min(input.avgPeakMultiple, 10) * 4.0 +
     Math.min(input.totalCalls, 50) * 0.3 -
-    input.rugRate * 0.6 -
-    input.highRiskRate * 0.4;
+    rugPenalty -
+    highPenalty;
   return Math.max(0, Math.min(100, score));
 }
 
@@ -182,46 +186,25 @@ export function aggregateLeaderboardFromCalls(
     };
   });
 
-  const ranked = entries
-    .filter((e) => e.meetsRank)
-    .sort((a, b) => {
-      if (b.alphaScore !== a.alphaScore) return b.alphaScore - a.alphaScore;
-      if (b.measured !== a.measured) return b.measured - a.measured;
-      return a.row.handle.localeCompare(b.row.handle);
-    });
-
-  const unranked = entries
-    .filter((e) => !e.meetsRank)
-    .sort((a, b) => {
-      if (b.published !== a.published) return b.published - a.published;
-      return a.row.handle.localeCompare(b.row.handle);
-    });
+  const sorted = entries.sort((a, b) => {
+    if (b.alphaScore !== a.alphaScore) return b.alphaScore - a.alphaScore;
+    if (b.measured !== a.measured) return b.measured - a.measured;
+    if (b.published !== a.published) return b.published - a.published;
+    return a.row.handle.localeCompare(b.row.handle);
+  });
 
   let rank = 0;
-  const rankedRows = ranked.map((e) => {
-    rank += 1;
+  return sorted.map((e) => {
+    const statsRank = e.meetsRank ? ++rank : null;
     return {
       ...e.row,
       stats: e.row.stats
         ? {
             ...e.row.stats,
-            rank,
+            rank: statsRank,
             qualifyingCalls: e.measured,
           }
         : null,
     };
   });
-
-  const unrankedRows = unranked.map((e) => ({
-    ...e.row,
-    stats: e.row.stats
-      ? {
-          ...e.row.stats,
-          rank: null,
-          qualifyingCalls: e.measured,
-        }
-      : null,
-  }));
-
-  return [...rankedRows, ...unrankedRows];
 }

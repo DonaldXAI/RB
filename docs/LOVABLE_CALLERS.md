@@ -45,11 +45,19 @@ CTA: `jupiterSwapUrl` from config — *Hold 250K $RHIVE for Real-Time Alerts*
 
 Period list + labels: `GET /api/callers/config` → `leaderboardPeriods[]` (`id`, `label`, `cacheSeconds`). **Build period tabs from this array** — do not hardcode.
 
-**Default selected period:** `7d` (not `all`). Persist user choice in `localStorage` key `callersLeaderboardPeriod`.
+**Default selected period:** `all` — use `GET /api/callers/config` → `defaultLeaderboardPeriod` (omit `?period=` on first load). Persist user choice in `localStorage` key `callersLeaderboardPeriod`.
 
 Stats for windows shorter than `all` are recomputed from published calls in that window (rank resets per period).
 
 Columns: Rank, Caller (avatar, handle, platform icon, verified badge), Alpha Score pill, Calls, Win Rate, Avg Peak, Rug Rate, actions (drawer + share).
+
+**API order (important):** `GET /api/callers/leaderboard` returns `entries` sorted by **`alpha_score` descending** (`leaderboardSort: "alpha_score_desc"`). Rows with `stats.rank !== null` are ranked (≥ `minQualityCallsForRank` measured calls); unranked callers can appear **above** ranked ones when their alpha is higher.
+
+**Strength column:** `strength = stats.alphaScore / maxAlphaScore` where `maxAlphaScore` comes from the same leaderboard response (not hardcoded 100). If `maxAlphaScore` is null or 0, show a dash — do **not** use row index.
+
+**“Ranked callers” summary card:** use `rankedCallerCount` from the leaderboard response — **not** `entries.length`.
+
+**Alpha Score leaders chart:** take the top **`chartLeaderCount`** callers (8) by sorting `entries` by `stats.alphaScore` descending (same order as the table). Do **not** chart the first 8 table rows by index when sort differs from alpha (legacy bug).
 
 **Avg Peak column:** if `stats.avgPeakMultiple === null`, show **—** (never `0.00x`, never fake `1.00x`). If number, format e.g. `2.4x`.
 
@@ -114,7 +122,7 @@ When `GET /api/callers/feed` returns few rows (free tier or quiet period), show 
 
 ### Launch checklist (frontend)
 
-- [ ] Period tabs from `leaderboardPeriods`; default **7d**
+- [ ] Period tabs from `leaderboardPeriods` (`all` is first); default **`defaultLeaderboardPeriod`** (`all`)
 - [ ] `avgPeakMultiple` null → **—** everywhere (leaderboard, drawer, scorecard)
 - [ ] Tracked vs claimed labeling (`profileLabel`, no bio when unclaimed)
 - [ ] Deep link `/callers/@handle`

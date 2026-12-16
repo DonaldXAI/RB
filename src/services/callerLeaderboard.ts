@@ -1,6 +1,5 @@
 import { supabase, throwDb } from "../config.js";
 import { includeDemoRows, mapCallerRow } from "../lib/callerPublicApi.js";
-import { callerMeetsRankGate } from "../lib/callerRankGates.js";
 import {
   aggregateLeaderboardFromCalls,
   leaderboardPeriodCutoffIso,
@@ -33,41 +32,9 @@ function applyLeaderboardFilters(
 }
 
 async function loadAllTimeLeaderboard(): Promise<ReturnType<typeof mapCallerRow>[]> {
-  const row = await supabase
-    .from("caller_stats")
-    .select("*, callers!inner(*)")
-    .order("alpha_score", { ascending: false, nullsFirst: false })
-    .limit(150);
-  if (row.error) throwDb(row.error, "load caller leaderboard");
+  const aggregated = await loadPeriodLeaderboard("all");
+  if (aggregated.length) return aggregated;
 
-  const entries = (row.data ?? [])
-    .map((r) => {
-      const caller = r.callers as Record<string, unknown>;
-      if (!includeDemoRows() && caller.is_demo === true) return null;
-      if (caller.is_hidden === true) return null;
-      const stats = r as Record<string, unknown>;
-      const qualityCalls = Number(stats.quality_calls ?? 0);
-      if (!callerMeetsRankGate(qualityCalls)) return null;
-      const mapped = mapCallerRow(caller, stats);
-      const rank = stats.rank as number | null;
-      return {
-        ...mapped,
-        stats: mapped.stats
-          ? {
-              ...mapped.stats,
-              rank: typeof rank === "number" ? rank : null,
-            }
-          : null,
-      };
-    })
-    .filter(Boolean) as ReturnType<typeof mapCallerRow>[];
-
-  if (entries.length) return entries;
-
-  const periodEntries = await loadPeriodLeaderboard("30d");
-  if (periodEntries.length) return periodEntries;
-
-  // No measured calls yet (e.g. Birdeye not priced) — still list launch callers by volume.
   return loadUnrankedCallerRoster();
 }
 

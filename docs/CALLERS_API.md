@@ -11,6 +11,13 @@ Module requires `RHIVE_MINT_ADDRESS` + `RHIVE_CALLER_BOND_ESCROW_WALLET` (see `G
 | GET | `/feed` | Optional Bearer | `verified`, `rhiveVerified`, `confluence` (Alpha Pro only) |
 | GET | `/by-handle/:handle` | Optional Bearer | Caller profile + published calls |
 
+### `GET /leaderboard` response (UI helpers)
+
+- `entries[]` — sorted **`alpha_score` desc** (`leaderboardSort: "alpha_score_desc"`). `stats.rank` is non-null only when the caller has enough measured calls to rank.
+- `rankedCallerCount` — use for “Ranked callers” card (not `entries.length`).
+- `maxAlphaScore` — denominator for Strength bars (`alphaScore / maxAlphaScore`).
+- `chartLeaderCount` — default `8`; chart the top N by alpha, not the first N row indices.
+
 **Alpha Pro:** Bearer session + linked profile wallet with on-chain $RHIVE ≥ `RHIVE_CALLER_ALPHA_MIN_TOKENS` (default 250k). Checked server-side (not `?wallet=`).
 
 **Feed lock:** Non–Alpha Pro see recent calls with `feedLocked: true` (token CA / MC hidden) for `RHIVE_CALLER_FEED_DELAY_MINUTES` (default 60).

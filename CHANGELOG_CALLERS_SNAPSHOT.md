@@ -1,4 +1,15 @@
-# Callers full module — review snapshot (post `1a664f1`)
+# Callers full module — review snapshot
+
+## Latest production fixes (deploy batch)
+
+| Item | Where |
+|------|--------|
+| Softer alpha rug/high penalties (avoid all-0 ranked boards) | `callers_alpha_score_v9.sql`, `callerLeaderboardPeriod.ts` |
+| Leaderboard + **All** period: sort all rows by alpha; rank badge only if ≥5 measured | `aggregateLeaderboardFromCalls`, `loadAllTimeLeaderboard` |
+| `rankedCallerCount`, `maxAlphaScore`, `chartLeaderCount` on leaderboard API | `routes/callers.ts` |
+| Don’t flatten peak when call-time liquidity untrusted / after chart | `sanitizeUntrustedPeak` |
+| Re-chart flat peaks even if `chart_backfill_attempted_at` set | `shouldUseChartBackfill` |
+| Treat sub-$10k / 50×+ wicks as fake peaks (クマ) | `peakLooksFake` |
 
 ## Pre-deploy fixes in this zip (latest)
 

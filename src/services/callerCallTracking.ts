@@ -111,14 +111,22 @@ function sanitizeUntrustedPeak(input: {
     input.entryMc,
     input.currentMc > 0 ? input.currentMc : input.entryMc,
   );
+  const cap = (peak: number) => clampPeakToCap(input.entryMc, peak);
+
+  if (input.chartReplacedPeak) {
+    return cap(Math.max(input.storedPeak, input.entryMc));
+  }
+
+  if (peakLooksFake(input.entryMc, input.storedPeak)) {
+    return cap(floor);
+  }
+
   if (!trustPeakAndWinFromLiquidity(input.entryLiquidityUsd)) {
-    return clampPeakToCap(input.entryMc, floor);
+    // Low/missing call-time liquidity gates wins, not stored ATH from chart/live.
+    return cap(Math.max(input.storedPeak, floor));
   }
-  let peak = input.storedPeak;
-  if (!input.chartReplacedPeak && peakLooksFake(input.entryMc, peak)) {
-    peak = floor;
-  }
-  return clampPeakToCap(input.entryMc, Math.max(floor, peak));
+
+  return cap(Math.max(floor, input.storedPeak));
 }
 
 function shouldUseChartBackfill(
@@ -132,7 +140,9 @@ function shouldUseChartBackfill(
   if (repairPoolMc) return true;
   if (isPlaceholderEntryMc(entryMc)) return true;
   if (peakLooksFake(entryMc, peakMc)) return true;
-  if (chartBackfillAttemptedAt) return false;
+  if (chartBackfillAttemptedAt && !callNeedsChartPeakBackfill({ entryMc, peakMc, currentMc, calledAt })) {
+    return false;
+  }
   return callNeedsChartPeakBackfill({ entryMc, peakMc, currentMc, calledAt });
 }
 

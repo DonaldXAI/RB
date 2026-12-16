@@ -111,8 +111,8 @@ as $$
       (coalesce(p_win_rate, 0) * 0.45)
         + (least(coalesce(p_avg_peak, 0), 10) * 4.0)
         + (least(coalesce(p_total_calls, 0), 50) * 0.3)
-        - (coalesce(p_rug_rate, 0) * 0.6)
-        - (coalesce(p_high_risk_rate, 0) * 0.4)
+        - (least(coalesce(p_rug_rate, 0), 100) * 0.15)
+        - (least(coalesce(p_high_risk_rate, 0), 100) * 0.1)
     )
   );
 $$;
