@@ -38,6 +38,7 @@ type CallRow = {
   pair_address: string | null;
   moderation_status: string;
   reject_reason: string | null;
+  chart_backfill_attempted_at: string | null;
 };
 
 export { isPlaceholderEntryMc } from "../lib/callerMcMath.js";
@@ -85,10 +86,12 @@ function shouldUseChartBackfill(
   peakMc: number,
   currentMc: number,
   calledAt: Date,
+  chartBackfillAttemptedAt: string | null,
 ): boolean {
   if (repairPoolMc) return true;
   if (isPlaceholderEntryMc(entryMc)) return true;
   if (peakLooksFake(entryMc, peakMc)) return true;
+  if (chartBackfillAttemptedAt) return false;
   return callNeedsChartPeakBackfill({ entryMc, peakMc, currentMc, calledAt });
 }
 
@@ -128,7 +131,7 @@ export async function reconcileCallerCallPrices(options?: {
   const rows = await supabase
     .from("caller_calls")
     .select(
-      "id, caller_id, token_ca, token_symbol, token_name, entry_mc, peak_mc, current_mc, called_at, win_eligible_since, is_win, is_rug, is_high_risk, quality_passed, tracking_status, bond_tx_signature, pair_address, moderation_status, reject_reason",
+      "id, caller_id, token_ca, token_symbol, token_name, entry_mc, peak_mc, current_mc, called_at, win_eligible_since, is_win, is_rug, is_high_risk, quality_passed, tracking_status, bond_tx_signature, pair_address, moderation_status, reject_reason, chart_backfill_attempted_at",
     )
     .eq("is_demo", false)
     .gte("called_at", cutoff)
@@ -183,6 +186,7 @@ export async function reconcileCallerCallPrices(options?: {
 
     let priorWinEligible = row.win_eligible_since ? new Date(row.win_eligible_since) : null;
     let chartWinSinceIso: string | null = null;
+    let chartBackfillSucceededThisRun = false;
 
     const live = outcome?.status === "ok" ? outcome.snapshot : undefined;
 
@@ -212,7 +216,14 @@ export async function reconcileCallerCallPrices(options?: {
       skippedNoMarket += 1;
     } else {
       currentMc = live.marketCapUsd;
-      const useChart = shouldUseChartBackfill(repairPoolMc, entryMc, peakMc, currentMc, calledAt);
+      const useChart = shouldUseChartBackfill(
+        repairPoolMc,
+        entryMc,
+        peakMc,
+        currentMc,
+        calledAt,
+        row.chart_backfill_attempted_at,
+      );
 
       if (useChart) {
         const boundsKey = `${ca}:${Math.floor(calledAt.getTime() / 1000)}`;
@@ -223,16 +234,19 @@ export async function reconcileCallerCallPrices(options?: {
             calledAt,
             currentMc,
           });
-          chartBoundsCache.set(boundsKey, bounds);
+          if (bounds.entryMc && bounds.entryMc > 0) {
+            chartBoundsCache.set(boundsKey, bounds);
+          }
         }
         if (bounds.entryMc && bounds.entryMc > 0) {
+          chartBackfillSucceededThisRun = true;
           entryMc = bounds.entryMc;
           if (bounds.peakMc && bounds.peakMc > 0) {
             peakMc = clampPeakToCap(entryMc, Math.max(bounds.peakMc, currentMc));
             chartPeaks += 1;
           }
+          chartWinSinceIso = bounds.winEligibleSinceIso;
         }
-        chartWinSinceIso = bounds.winEligibleSinceIso;
       } else {
         const merged = mergeMcTracking({
           storedEntry: entryMc,
@@ -290,6 +304,9 @@ export async function reconcileCallerCallPrices(options?: {
       entry_mc: entryMc,
       peak_mc: peakMc,
       current_mc: currentMc,
+      chart_backfill_attempted_at: chartBackfillSucceededThisRun
+        ? now.toISOString()
+        : row.chart_backfill_attempted_at,
       win_eligible_since: isRug || untrackedRow ? null : win.winEligibleSince?.toISOString() ?? null,
       is_win: untrackedRow ? false : win.isWin,
       is_rug: untrackedRow ? false : isRug,

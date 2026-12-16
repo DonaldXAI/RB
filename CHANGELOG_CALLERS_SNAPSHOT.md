@@ -1,0 +1,28 @@
+# Callers full module — review snapshot (post `1a664f1`)
+
+## Pre-deploy fixes in this zip (latest)
+
+| Item | Where |
+|------|--------|
+| Chart when `peak_mc === entry_mc` (current may differ; Squirrel/BI/BEAT) | `birdeyeCallMc.ts` `callNeedsChartPeakBackfill` |
+| One-shot OHLCV backfill (`chart_backfill_attempted_at` only on chart entry) | `callerCallTracking.ts` + `sql/callers_chart_backfill_attempted_v8.sql` |
+| Chart Dex flat rows (entry=peak=current) | same `callNeedsChartPeakBackfill` |
+| New seed: `peak_mc = 0`, `current_mc = entry` | `scripts/import-callers-launch.ts` |
+| Fake peaks when entry < $5k (LAURA, クマ) | `callerUntracked.ts` `peakLooksFake` |
+| Birdeye must not overwrite scraped symbol/name | `callerCallTracking.ts` |
+| Win badge not gated on `quality_passed` | `callerPublicApi.ts` |
+| Win >= $5k entry | `callerCallTracking.ts` `recomputeWinState` |
+| Clanker / 67 / WONDER by CA at import | `TOKEN_LABEL_BY_CA` in import script |
+| Restore labels in DB (optional SQL) | `sql/callers_token_labels_from_scrape.sql` |
+| v5 deprecated, v7 last | `sql/SQL_RUN_ORDER.md` |
+| 5m sustain = audit only | `docs/CALLERS_V1_HARDENING.md`, `/config` `winSustainAuditOnly` |
+
+## Prior commits included
+
+- `82ca78f` — OHLCV wick filter, chart replaces stored peak, PUMPC restore
+- `3899a27` — visibility, Birdeye failure keeps MC, feed limits
+
+## You asked not to deploy yet
+
+No Render/Supabase steps required to review this zip. When you deploy later: run **v8** before the new backend, then **v7 last**, skip v5 & pumpc fixup, optional label SQL if needed.
+

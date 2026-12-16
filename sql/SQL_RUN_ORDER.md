@@ -72,8 +72,9 @@ Run **once**, in order (skip any you know you already applied):
 | C3 | **Do not run** `sql/callers_launch_data_fixup_v2.sql` ($1 reset). If already run: `sql/callers_launch_undo_dollar_reset.sql` |
 | C4 | **Do not run** `sql/callers_pumpc_mint_fixup.sql`. If already run: `sql/callers_pumpc_mint_restore.sql` |
 | C4b | Optional: `sql/callers_token_labels_from_scrape.sql` if WONDER/67/Clanker labels were overwritten in DB |
-| C5 | **Do not re-run** `sql/callers_rank_and_restore_v3.sql` / `v4` / `v5` after v7 |
-| C6 | **`sql/callers_industry_rules_v7.sql` — always last** among caller stats migrations |
+| C5 | `sql/callers_chart_backfill_attempted_v8.sql` — column `chart_backfill_attempted_at` (before new backend deploy) |
+| C6 | **Do not re-run** `sql/callers_rank_and_restore_v3.sql` / `v4` / `v5` after v7 |
+| C7 | **`sql/callers_industry_rules_v7.sql` — always last** among caller stats migrations |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |
 | 10 | `sql/remove_payout_social_gates.sql` — only if payouts still error on Telegram/X follow |
