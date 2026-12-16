@@ -148,13 +148,17 @@ export function evaluateCallerMarketQuality(snapshot: BirdeyeTokenSnapshot): {
   qualityPassed: boolean;
   isHighRisk: boolean;
 } {
-  const minLiq = config.CALLER_MIN_LIQUIDITY_USD;
+  const minLiqRank = config.CALLER_MIN_POOL_LIQUIDITY_USD;
+  const minLiqIngest = config.CALLER_MIN_LIQUIDITY_USD;
   const minAgeMin = config.CALLER_MIN_PAIR_AGE_MINUTES;
   const liq = snapshot.liquidityUsd ?? 0;
   const created = snapshot.pairCreatedAt;
   const ageMin =
     created && created > 0 ? (Date.now() - created * 1000) / 60_000 : Number.POSITIVE_INFINITY;
-  const qualityPassed = liq >= minLiq && ageMin >= minAgeMin;
-  const isHighRisk = !qualityPassed;
+  const ageOk = ageMin >= minAgeMin;
+  /** Counts toward leaderboard / win stats (same floor as Birdeye tracking). */
+  const qualityPassed = liq >= minLiqRank && ageOk;
+  /** Shown as caution; stricter ingest bar without hiding priced calls from rank. */
+  const isHighRisk = liq < minLiqIngest || !ageOk;
   return { qualityPassed, isHighRisk };
 }
