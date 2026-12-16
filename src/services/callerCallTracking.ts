@@ -5,7 +5,7 @@ import {
   mergeMcTracking,
 } from "../lib/callerMcMath.js";
 import { evaluateCallerMarketQuality } from "./birdeye.js";
-import { fetchCallerTokenPricesBatch } from "./callerPriceTracker.js";
+import { fetchCallerPriceOutcomes } from "./callerPriceTracker.js";
 import { entryLooksUnpriced, peakLooksFake } from "../lib/callerUntracked.js";
 import {
   callNeedsChartPeakBackfill,
@@ -43,17 +43,15 @@ export function evaluateCallerRug(input: {
   currentMc: number;
   liquidityUsd: number | null;
   minutesSinceCall: number;
-  hasDexData: boolean;
+  hasLiveMarket: boolean;
 }): boolean {
   const entry = input.entryMc;
   if (!(entry > 0)) return false;
   const current = input.currentMc;
+  if (!(current > 0)) return false;
   const liq = input.liquidityUsd ?? 0;
-  if (current > 0 && current <= entry * 0.3) return true;
-  if (input.hasDexData && liq < 2_000 && input.minutesSinceCall > 60 && current < entry * 0.5) {
-    return true;
-  }
-  if (!input.hasDexData && input.minutesSinceCall > 6 * 60 && current < entry * 0.3) {
+  if (current <= entry * 0.3) return true;
+  if (input.hasLiveMarket && liq < 2_000 && input.minutesSinceCall > 60 && current < entry * 0.5) {
     return true;
   }
   return false;
@@ -75,16 +73,33 @@ function recomputeWinState(input: {
   };
 }
 
-function shouldReestablishMc(repairPoolMc: boolean, entryMc: number, peakMc: number): boolean {
+function shouldUseChartBackfill(
+  repairPoolMc: boolean,
+  entryMc: number,
+  peakMc: number,
+  currentMc: number,
+  calledAt: Date,
+): boolean {
   if (repairPoolMc) return true;
-  if (entryLooksUnpriced(entryMc)) return true;
+  if (isPlaceholderEntryMc(entryMc)) return true;
   if (peakLooksFake(entryMc, peakMc)) return true;
-  return false;
+  return callNeedsChartPeakBackfill({ entryMc, peakMc, currentMc, calledAt });
 }
 
 function clampPeakToCap(entryMc: number, peakMc: number): number {
   if (!(entryMc > 0)) return peakMc;
   return Math.min(peakMc, entryMc * config.CALLER_MAX_PEAK_MULTIPLE);
+}
+
+function resolveTrackingStatus(input: {
+  entryMc: number;
+  priorStatus: string;
+  ageDays: number;
+}): "tracking" | "completed" | "untracked" {
+  if (entryLooksUnpriced(input.entryMc)) return "untracked";
+  if (input.ageDays >= trackingCompleteAgeDays()) return "completed";
+  if (input.priorStatus === "completed") return "completed";
+  return "tracking";
 }
 
 export async function reconcileCallerCallPrices(options?: {
@@ -97,6 +112,7 @@ export async function reconcileCallerCallPrices(options?: {
   restored: number;
   chartPeaks: number;
   markedUntracked: number;
+  fetchFailuresKept: number;
 }> {
   const maxAgeDays = options?.maxAgeDays ?? 365;
   const repairPoolMc = options?.repairPoolMc === true;
@@ -124,11 +140,12 @@ export async function reconcileCallerCallPrices(options?: {
       restored: 0,
       chartPeaks: 0,
       markedUntracked: 0,
+      fetchFailuresKept: 0,
     };
   }
 
   const uniqueCas = [...new Set(list.map((r) => r.token_ca.trim()))];
-  const prices = await fetchCallerTokenPricesBatch(uniqueCas);
+  const outcomes = await fetchCallerPriceOutcomes(uniqueCas);
   const touchedCallers = new Set<string>();
   let updated = 0;
   let skippedNoMarket = 0;
@@ -136,11 +153,12 @@ export async function reconcileCallerCallPrices(options?: {
   let restored = 0;
   let chartPeaks = 0;
   let markedUntracked = 0;
+  let fetchFailuresKept = 0;
   const chartBoundsCache = new Map<string, BirdeyeMcBounds>();
 
   for (const row of list) {
     const ca = row.token_ca.trim();
-    const live = prices.get(ca);
+    const outcome = outcomes.get(ca);
     const calledAt = new Date(row.called_at);
     const minutesSince = (now.getTime() - calledAt.getTime()) / 60_000;
     const ageDays = minutesSince / (24 * 60);
@@ -158,24 +176,37 @@ export async function reconcileCallerCallPrices(options?: {
     }
 
     let priorWinEligible = row.win_eligible_since ? new Date(row.win_eligible_since) : null;
-    let chartSustained2x = false;
     let chartWinSinceIso: string | null = null;
 
-    const trackDays = trackingCompleteAgeDays();
-    let trackingStatus: "tracking" | "completed" | "untracked" =
-      ageDays >= trackDays ? "completed" : "tracking";
+    const live = outcome?.status === "ok" ? outcome.snapshot : undefined;
 
-    if (live && live.tokenCa === ca) {
-      currentMc = live.marketCapUsd;
-      const reestablish = shouldReestablishMc(repairPoolMc, entryMc, peakMc);
-      const useChart =
-        reestablish || callNeedsChartPeakBackfill({ entryMc, peakMc, currentMc, calledAt });
-
-      if (reestablish) {
-        priorWinEligible = null;
-        entryMc = currentMc;
-        peakMc = currentMc;
+    if (outcome?.status === "transport_error") {
+      fetchFailuresKept += 1;
+      skippedNoMarket += 1;
+      const trackingStatus = resolveTrackingStatus({
+        entryMc,
+        priorStatus: row.tracking_status,
+        ageDays,
+      });
+      if (trackingStatus !== row.tracking_status) {
+        const patch = await supabase
+          .from("caller_calls")
+          .update({ tracking_status: trackingStatus })
+          .eq("id", row.id);
+        if (patch.error) errors += 1;
+        else {
+          updated += 1;
+          touchedCallers.add(row.caller_id);
+        }
       }
+      continue;
+    }
+
+    if (!live) {
+      skippedNoMarket += 1;
+    } else {
+      currentMc = live.marketCapUsd;
+      const useChart = shouldUseChartBackfill(repairPoolMc, entryMc, peakMc, currentMc, calledAt);
 
       if (useChart) {
         const boundsKey = `${ca}:${Math.floor(calledAt.getTime() / 1000)}`;
@@ -188,14 +219,15 @@ export async function reconcileCallerCallPrices(options?: {
           });
           chartBoundsCache.set(boundsKey, bounds);
         }
-        if (bounds.entryMc && bounds.entryMc > 0) entryMc = bounds.entryMc;
-        if (bounds.peakMc && bounds.peakMc > 0) {
-          peakMc = Math.max(currentMc, bounds.peakMc);
-          chartPeaks += 1;
+        if (bounds.entryMc && bounds.entryMc > 0) {
+          entryMc = bounds.entryMc;
+          if (bounds.peakMc && bounds.peakMc > 0) {
+            peakMc = Math.max(peakMc, bounds.peakMc, currentMc);
+            chartPeaks += 1;
+          }
         }
-        chartSustained2x = bounds.sustained2xWin;
         chartWinSinceIso = bounds.winEligibleSinceIso;
-      } else if (!reestablish) {
+      } else {
         const merged = mergeMcTracking({
           storedEntry: entryMc,
           storedPeak: peakMc,
@@ -212,55 +244,49 @@ export async function reconcileCallerCallPrices(options?: {
 
       const quality = evaluateCallerMarketQuality(live);
       isHighRisk = quality.isHighRisk;
-      qualityPassed = quality.qualityPassed;
+      qualityPassed =
+        quality.qualityPassed && entryMc >= 5_000 && !entryLooksUnpriced(entryMc);
       if (live.symbol) tokenSymbol = live.symbol;
       if (live.name) tokenName = live.name;
-
-      if (entryLooksUnpriced(entryMc) || entryMc < 5_000) {
-        trackingStatus = "untracked";
-        qualityPassed = false;
-        priorWinEligible = null;
-        chartSustained2x = false;
-        chartWinSinceIso = null;
-      }
-    } else {
-      skippedNoMarket += 1;
-      trackingStatus = "untracked";
-      qualityPassed = false;
-      priorWinEligible = null;
-      chartSustained2x = false;
-      chartWinSinceIso = null;
     }
+
+    const trackingStatus = resolveTrackingStatus({
+      entryMc,
+      priorStatus: row.tracking_status,
+      ageDays,
+    });
 
     if (trackingStatus === "untracked") {
       markedUntracked += 1;
     }
 
-    const isRug = evaluateCallerRug({
-      entryMc,
-      currentMc,
-      liquidityUsd: live?.liquidityUsd ?? null,
-      minutesSinceCall: minutesSince,
-      hasDexData: Boolean(live),
-    });
+    const untrackedRow = trackingStatus === "untracked";
+    const isRug = untrackedRow
+      ? false
+      : evaluateCallerRug({
+          entryMc,
+          currentMc,
+          liquidityUsd: live?.liquidityUsd ?? null,
+          minutesSinceCall: minutesSince,
+          hasLiveMarket: Boolean(live),
+        });
 
-    let winEligibleSince: Date | null = priorWinEligible;
+    const winEligibleSinceInput =
+      chartWinSinceIso ? new Date(chartWinSinceIso) : priorWinEligible;
     const win = recomputeWinState({
       entryMc,
       peakMc,
-      winEligibleSince:
-        chartWinSinceIso && chartSustained2x ? new Date(chartWinSinceIso) : priorWinEligible,
+      winEligibleSince: winEligibleSinceInput,
       isRug,
     });
-    winEligibleSince = win.winEligibleSince;
 
     const patchBody: Record<string, unknown> = {
       entry_mc: entryMc,
       peak_mc: peakMc,
       current_mc: currentMc,
-      win_eligible_since: isRug ? null : winEligibleSince?.toISOString() ?? null,
-      is_win: win.isWin,
-      is_rug: isRug,
+      win_eligible_since: isRug || untrackedRow ? null : win.winEligibleSince?.toISOString() ?? null,
+      is_win: untrackedRow ? false : win.isWin,
+      is_rug: untrackedRow ? false : isRug,
       is_high_risk: isHighRisk,
       quality_passed: qualityPassed,
       tracking_status: trackingStatus,
@@ -288,10 +314,10 @@ export async function reconcileCallerCallPrices(options?: {
   }
   if (touchedCallers.size) await refreshAllCallerRanksDb();
 
-  return { updated, skippedNoMarket, errors, restored, chartPeaks, markedUntracked };
+  return { updated, skippedNoMarket, errors, restored, chartPeaks, markedUntracked, fetchFailuresKept };
 }
 
 export async function updateTrackingCallerCalls(): Promise<{ updated: number; errors: number }> {
   const result = await reconcileCallerCallPrices({ maxAgeDays: 365 });
-  return { updated: result.updated, errors: result.errors + result.skippedNoMarket };
+  return { updated: result.updated, errors: result.errors };
 }

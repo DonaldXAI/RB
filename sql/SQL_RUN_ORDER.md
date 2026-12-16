@@ -62,6 +62,17 @@ Run **once**, in order (skip any you know you already applied):
 | 7b | `sql/rhive_utility_extensions.sql` — EA priority columns, ad/campaign queue priority, `user_security_events` |
 | 7c | `sql/telegram_support_bot.sql` — support tickets + bot session state |
 | 7d | **`sql/callers_v1_hardening.sql`** — verified caller leaderboard + `used_transactions.purpose` includes `caller_bond` (replaces draft `callers_leaderboard.sql`) |
+
+### Callers launch data (run in order; **v7 last**)
+
+| Step | File |
+|------|------|
+| C1 | `sql/callers_launch_seed.sql` — once |
+| C2 | `sql/callers_untracked_v5.sql` — if not applied |
+| C3 | **Do not run** `sql/callers_launch_data_fixup_v2.sql` ($1 reset). If already run: `sql/callers_launch_undo_dollar_reset.sql` |
+| C4 | `sql/callers_pumpc_mint_fixup.sql` — once if bad `Wpumpc` CAs exist |
+| C5 | **Do not re-run** `sql/callers_rank_and_restore_v3.sql` / `v4` / `v5` after v7 (they use rank ≥ 3 and count untracked toward quality) |
+| C6 | **`sql/callers_industry_rules_v7.sql` — always last** among caller stats migrations |
 | 8 | **`sql/bounty_compliance_overhaul.sql`** |
 | 9 | **`sql/campaign_admin_compliance_review.sql`** |
 | 10 | `sql/remove_payout_social_gates.sql` — only if payouts still error on Telegram/X follow |

@@ -9,7 +9,11 @@ export function isUntrackedTrackingStatus(status: string | null | undefined): bo
 }
 
 export function entryLooksUnpriced(entryMc: number): boolean {
-  return entryMc <= 2 || isPlaceholderEntryMc(entryMc);
+  return isPlaceholderEntryMc(entryMc);
+}
+
+export function countsForLeaderboardStats(entryMc: number, qualityPassed: boolean): boolean {
+  return qualityPassed && entryMc >= MIN_TRACKED_ENTRY_MC_USD && !entryLooksUnpriced(entryMc);
 }
 
 export function peakLooksFake(entryMc: number, peakMc: number): boolean {

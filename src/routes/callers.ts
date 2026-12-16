@@ -40,6 +40,7 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
     rhiveJupiterUrl: mint ? `https://jup.ag/swap/USDC-${mint}` : null,
     winMultipleThreshold: config.CALLER_WIN_PEAK_MULTIPLE,
     winSustainMinutes: config.CALLER_WIN_SUSTAIN_MINUTES,
+    winSustainAuditOnly: true,
     minQualityCallsForRank: config.CALLER_MIN_QUALITY_CALLS_FOR_RANK,
     marketRules: {
       hitPeakMultiple: config.CALLER_WIN_PEAK_MULTIPLE,
@@ -49,6 +50,7 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
       trackingDays: config.CALLER_TRACKING_DAYS,
       rugCurrentRatio: MARKET_RULES.rugCurrentRatio,
       winDefinition: "peak_ath_2x",
+      winSustainAuditOnly: true,
     },
     leaderboardPeriods: LEADERBOARD_PERIODS,
     disclaimer:
@@ -139,7 +141,7 @@ router.get("/feed", attachOptionalUser, callersReadLimiter, publicCacheSeconds(2
       .select("*, callers!inner(handle, platform, is_rhive_verified, is_identity_verified, avatar_url, display_name, is_demo, is_hidden)")
       .eq("moderation_status", "published")
       .order("called_at", { ascending: false })
-      .limit(80);
+      .limit(300);
     if (row.error) throwDb(row.error, "load caller feed");
 
     let rows = demoCallerFilter(row.data ?? [])
@@ -213,7 +215,7 @@ router.get("/by-handle/:handle", attachOptionalUser, callersReadLimiter, publicC
       .eq("caller_id", callerRow.data.id)
       .eq("moderation_status", "published")
       .order("called_at", { ascending: false })
-      .limit(100);
+      .limit(300);
     if (callsRow.error) throwDb(callsRow.error, "load caller calls");
 
     const calls = demoCallerFilter(callsRow.data ?? [])

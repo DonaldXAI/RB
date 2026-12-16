@@ -15,6 +15,11 @@ export type BirdeyeTokenSnapshot = {
   source: "birdeye";
 };
 
+export type BirdeyeFetchOutcome =
+  | { status: "ok"; snapshot: BirdeyeTokenSnapshot }
+  | { status: "transport_error" }
+  | { status: "unavailable" };
+
 export function assertBirdeyeConfigured(): void {
   if (!config.BIRDEYE_API_KEY?.trim()) {
     throw new HttpError(503, "BIRDEYE_API_KEY is not configured — required for caller pricing");
@@ -90,10 +95,6 @@ export async function fetchBirdeyeToken(tokenCa: string): Promise<BirdeyeTokenSn
 
   const liquidityUsd =
     typeof market?.liquidity === "number" && market.liquidity > 0 ? market.liquidity : null;
-  const minTrackLiq = config.CALLER_MIN_POOL_LIQUIDITY_USD;
-  if ((liquidityUsd ?? 0) < minTrackLiq) {
-    throw new HttpError(404, "Token liquidity below minimum for caller tracking");
-  }
 
   return {
     tokenCa: ca,
@@ -106,6 +107,14 @@ export async function fetchBirdeyeToken(tokenCa: string): Promise<BirdeyeTokenSn
     pairCreatedAt: createdUnix,
     source: "birdeye",
   };
+}
+
+export function classifyBirdeyeError(error: unknown): "transport_error" | "unavailable" {
+  if (error instanceof HttpError) {
+    if (error.status === 400 || error.status === 404) return "unavailable";
+    if (error.status === 503) return "transport_error";
+  }
+  return "transport_error";
 }
 
 const BATCH_CONCURRENCY = 4;
@@ -124,23 +133,34 @@ async function mapPool<T, R>(items: T[], concurrency: number, fn: (item: T) => P
   return out;
 }
 
-export async function fetchBirdeyeTokensBatch(
+export async function fetchBirdeyeTokensBatchWithOutcomes(
   tokenCas: string[],
-): Promise<Map<string, BirdeyeTokenSnapshot>> {
+): Promise<Map<string, BirdeyeFetchOutcome>> {
   const unique = [...new Set(tokenCas.map((c) => c.trim()).filter(isValidSolanaMint))];
-  const out = new Map<string, BirdeyeTokenSnapshot>();
+  const out = new Map<string, BirdeyeFetchOutcome>();
   if (!unique.length) return out;
 
   await mapPool(unique, BATCH_CONCURRENCY, async (ca) => {
     try {
-      const snap = await fetchBirdeyeToken(ca);
-      out.set(ca, snap);
-    } catch {
-      // missing — reconcile marks untracked
+      const snapshot = await fetchBirdeyeToken(ca);
+      out.set(ca, { status: "ok", snapshot });
+    } catch (error) {
+      out.set(ca, { status: classifyBirdeyeError(error) });
     }
     return null;
   });
 
+  return out;
+}
+
+export async function fetchBirdeyeTokensBatch(
+  tokenCas: string[],
+): Promise<Map<string, BirdeyeTokenSnapshot>> {
+  const outcomes = await fetchBirdeyeTokensBatchWithOutcomes(tokenCas);
+  const out = new Map<string, BirdeyeTokenSnapshot>();
+  for (const [ca, o] of outcomes) {
+    if (o.status === "ok") out.set(ca, o.snapshot);
+  }
   return out;
 }
 
@@ -151,14 +171,15 @@ export function evaluateCallerMarketQuality(snapshot: BirdeyeTokenSnapshot): {
   const minLiqRank = config.CALLER_MIN_POOL_LIQUIDITY_USD;
   const minLiqIngest = config.CALLER_MIN_LIQUIDITY_USD;
   const minAgeMin = config.CALLER_MIN_PAIR_AGE_MINUTES;
-  const liq = snapshot.liquidityUsd ?? 0;
+  const liq = snapshot.liquidityUsd;
+  const liqForRank = typeof liq === "number" ? liq : null;
   const created = snapshot.pairCreatedAt;
   const ageMin =
     created && created > 0 ? (Date.now() - created * 1000) / 60_000 : Number.POSITIVE_INFINITY;
   const ageOk = ageMin >= minAgeMin;
-  /** Counts toward leaderboard / win stats (same floor as Birdeye tracking). */
-  const qualityPassed = liq >= minLiqRank && ageOk;
-  /** Shown as caution; stricter ingest bar without hiding priced calls from rank. */
-  const isHighRisk = liq < minLiqIngest || !ageOk;
+  const qualityPassed =
+    liqForRank !== null && liqForRank >= minLiqRank && ageOk;
+  const isHighRisk =
+    liqForRank === null || liqForRank < minLiqIngest || !ageOk;
   return { qualityPassed, isHighRisk };
 }

@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import { resolveCallerAvatarUrl } from "./callerAvatar.js";
-import { isUntrackedTrackingStatus } from "./callerUntracked.js";
+import { MIN_TRACKED_ENTRY_MC_USD, entryLooksUnpriced } from "./callerUntracked.js";
 import { CALLER_PRICE_TRACKING_NOTE, dexscreenerChartUrl } from "../services/callerPriceTracker.js";
 
 export function includeDemoRows(): boolean {
@@ -57,9 +57,6 @@ export function mapCallerRow(row: Record<string, unknown>, stats?: Record<string
 export function isPublicCallerCallRow(row: Record<string, unknown>): boolean {
   if (row.moderation_status !== "published") return false;
   if (row.is_demo === true) return false;
-  // Hide only junk placeholder rows ($1 ingest). Sub-$5k calls stay visible with priceUnavailable when untracked.
-  const entryMc = Number(row.entry_mc);
-  if (entryMc > 0 && entryMc <= 2) return false;
   return true;
 }
 
@@ -73,7 +70,7 @@ export function mapCallRow(
   const storedEntryMc = Number(row.entry_mc);
   const storedPeakMc = Number(row.peak_mc);
   const storedCurrentMc = Number(row.current_mc);
-  const priceUnavailable = isUntrackedTrackingStatus(row.tracking_status as string);
+  const priceUnavailable = entryLooksUnpriced(storedEntryMc);
   const entryMc = priceUnavailable ? null : storedEntryMc;
   const peakMc = priceUnavailable ? null : storedPeakMc;
   const currentMc = priceUnavailable ? null : storedCurrentMc;
@@ -88,11 +85,13 @@ export function mapCallRow(
   const winMult = config.CALLER_WIN_PEAK_MULTIPLE;
   const peakMeetsWin =
     !priceUnavailable && storedEntryMc > 0 && storedPeakMc >= storedEntryMc * winMult;
-  const sustainedForWin =
-    row.is_win === true ||
-    (peakMeetsWin &&
-      winEligibleSince !== null &&
-      Date.now() - new Date(winEligibleSince).getTime() >= sustainMin * 60_000);
+  const measuredForRank =
+    row.quality_passed === true &&
+    storedEntryMc >= MIN_TRACKED_ENTRY_MC_USD &&
+    !priceUnavailable;
+  const showWin = !priceUnavailable && row.is_win === true;
+  const showRug = !priceUnavailable && row.is_rug === true;
+
   return {
     id: row.id as string,
     callerId: row.caller_id as string,
@@ -107,7 +106,7 @@ export function mapCallRow(
     peakMultiple:
       locked || peakMultiple === null ? null : Number(peakMultiple.toFixed(2)),
     priceUnavailable: priceUnavailable && !locked,
-    isWin: row.is_win === true,
+    isWin: showWin,
     winEligibleSince: locked ? null : winEligibleSince,
     winAudit: locked
       ? null
@@ -116,14 +115,15 @@ export function mapCallRow(
           sustainMinutes: sustainMin,
           peakMultiple: peakMultiple === null ? 0 : Number(peakMultiple.toFixed(2)),
           peakMeetsThreshold: peakMeetsWin,
-          sustainedForWin,
-          chartSustainUsed: peakMeetsWin && sustainedForWin,
+          sustainedForWin: peakMeetsWin,
+          sustainAuditOnly: true,
+          chartSustainUsed: peakMeetsWin,
           mcSeriesPublic: false,
-          note: "Win requires a Birdeye mcap candle close ≥ 2× entry (sustain window). Stored winEligibleSince comes from that candle when available.",
+          note: "Win is peak MC ≥ 2× entry (not rugged). sustainMinutes is audit-only, not a gate.",
         },
-    isRug: row.is_rug === true,
+    isRug: showRug,
     isHighRisk: row.is_high_risk === true,
-    qualityPassed: row.quality_passed === true && !priceUnavailable,
+    qualityPassed: measuredForRank,
     moderationStatus: row.moderation_status as string,
     trackingStatus: row.tracking_status as string,
     feedLocked: locked,
@@ -135,7 +135,7 @@ export function mapCallRow(
           poolSide: priceUnavailable ? null : ("token" as const),
           selectionRule: "birdeye_token_mcap" as const,
           note: priceUnavailable
-            ? "No qualified AMM pool for this mint right now — call is listed without entry/peak MC."
+            ? "Market cap is not verified yet — call is listed; Birdeye may be delayed or entry still needs backfill."
             : CALLER_PRICE_TRACKING_NOTE,
           verified: !priceUnavailable,
         },

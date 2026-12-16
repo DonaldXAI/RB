@@ -325,6 +325,9 @@ const server = app.listen(config.PORT, () => {
 
   if (process.env.CALLER_REPAIR_POOL_MC === "true") {
     const maxAgeDays = Number(process.env.CALLER_RECONCILE_MAX_DAYS ?? 365);
+    console.warn(
+      "[callers] CALLER_REPAIR_POOL_MC=true — one-shot chart backfill only; remove env after repair completes",
+    );
     console.log("[callers] CALLER_REPAIR_POOL_MC=true — starting repair reconcile in background");
     void reconcileCallerCallPrices({ repairPoolMc: true, maxAgeDays })
       .then((result) => console.log("[callers] repair reconcile complete", JSON.stringify(result)))

@@ -86,29 +86,26 @@ function analyzeMcapCandles(candles: McapCandle[], entryMc: number): {
   const doubleThreshold = entryMc * 2;
   let peakClose = 0;
   let peakSustainedHigh = 0;
+  let first2xCloseIso: string | null = null;
 
   for (let i = 0; i < candles.length; i += 1) {
     const c = candles[i]!;
-    peakClose = Math.max(peakClose, c.close);
+    peakClose = Math.max(peakClose, c.close, c.high);
 
     const next = candles[i + 1];
     const wickOk =
       c.high <= c.close * 1.15 || (next !== undefined && next.close >= c.high * 0.45);
     if (wickOk && c.high > peakSustainedHigh) peakSustainedHigh = c.high;
 
-    if (c.close >= doubleThreshold) {
-      return {
-        peakMc: Math.max(peakClose, peakSustainedHigh),
-        sustained2xWin: true,
-        winEligibleSinceIso: new Date(c.ts * 1000).toISOString(),
-      };
+    if (!first2xCloseIso && c.close >= doubleThreshold) {
+      first2xCloseIso = new Date(c.ts * 1000).toISOString();
     }
   }
 
   return {
-    peakMc: Math.max(peakClose, peakSustainedHigh),
-    sustained2xWin: false,
-    winEligibleSinceIso: null,
+    peakMc: Math.max(peakClose, peakSustainedHigh, entryMc),
+    sustained2xWin: first2xCloseIso !== null,
+    winEligibleSinceIso: first2xCloseIso,
   };
 }
 

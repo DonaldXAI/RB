@@ -4,10 +4,11 @@
 import { HttpError } from "../config.js";
 import { estimateMcBoundsFromBirdeye } from "./birdeyeCallMc.js";
 import {
+  type BirdeyeFetchOutcome,
   type BirdeyeTokenSnapshot,
   evaluateCallerMarketQuality,
   fetchBirdeyeToken,
-  fetchBirdeyeTokensBatch,
+  fetchBirdeyeTokensBatchWithOutcomes,
 } from "./birdeye.js";
 import { isValidSolanaMint } from "../lib/solanaMint.js";
 
@@ -23,13 +24,21 @@ export async function fetchCallerTokenPrice(tokenCa: string): Promise<CallerPric
   return { ...snap, poolSelection: "birdeye_token_mcap" };
 }
 
+export async function fetchCallerPriceOutcomes(
+  tokenCas: string[],
+): Promise<Map<string, BirdeyeFetchOutcome>> {
+  return fetchBirdeyeTokensBatchWithOutcomes(tokenCas);
+}
+
 export async function fetchCallerTokenPricesBatch(
   tokenCas: string[],
 ): Promise<Map<string, CallerPriceSnapshot>> {
-  const raw = await fetchBirdeyeTokensBatch(tokenCas);
+  const raw = await fetchBirdeyeTokensBatchWithOutcomes(tokenCas);
   const out = new Map<string, CallerPriceSnapshot>();
-  for (const [ca, snap] of raw) {
-    out.set(ca, { ...snap, poolSelection: "birdeye_token_mcap" });
+  for (const [ca, outcome] of raw) {
+    if (outcome.status === "ok") {
+      out.set(ca, { ...outcome.snapshot, poolSelection: "birdeye_token_mcap" });
+    }
   }
   return out;
 }

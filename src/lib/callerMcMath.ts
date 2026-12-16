@@ -1,6 +1,6 @@
-/** Legacy ingest placeholder: entry set from first live snapshot below measured floor. */
+/** Seed/fixup junk rows (~$1) or missing entry — not real sub-$5k calls. */
 export function isPlaceholderEntryMc(entryMc: number): boolean {
-  return entryMc > 0 && entryMc < 5_000;
+  return !(entryMc > 0) || entryMc <= 2;
 }
 
 export function mergeMcTracking(input: {
@@ -13,8 +13,8 @@ export function mergeMcTracking(input: {
   let entryMc = input.storedEntry;
   const currentMc = input.liveCurrent;
 
-  if (input.establishEntryFromLive || entryMc <= 0 || isPlaceholderEntryMc(entryMc)) {
-    if (currentMc > 0) entryMc = currentMc;
+  if (input.establishEntryFromLive && (entryMc <= 0 || isPlaceholderEntryMc(entryMc)) && currentMc > 0) {
+    entryMc = currentMc;
   }
 
   const peakMc = Math.max(input.storedPeak, currentMc, entryMc);

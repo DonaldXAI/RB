@@ -1,3 +1,5 @@
+-- DEPRECATED — do not run. The $1 MC reset below hides launch calls from feeds until re-priced.
+-- Use Birdeye reconcile + sql/callers_industry_rules_v7.sql instead.
 -- After deploying strict per-CA Dex + reconcile. Run once in Supabase.
 
 -- Hide Anna — posts deleted/hidden on X

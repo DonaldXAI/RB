@@ -6,6 +6,9 @@
  *   npx tsx scripts/import-callers-launch.ts --dry-run
  *
  * Then run the generated SQL once in Supabase SQL Editor.
+ *
+ * Do NOT run sql/callers_launch_data_fixup_v2.sql ($1 MC reset) — it hides calls from feeds.
+ * Re-running this script skips existing post_url rows; it does not repair bad MC. Use reconcile + chart backfill.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -297,6 +300,7 @@ async function main(): Promise<void> {
       `  ${sqlLiteral(call.postUrl)}, ${sqlLiteral(call.calledAt)}::timestamptz,`,
       `  ${sqlLiteral(dex.pairAddress)}, ${dex.marketCapUsd}, ${dex.liquidityUsd ?? "null"},`,
       `  ${dex.marketCapUsd}, ${dex.marketCapUsd},`,
+      // peak/current at seed = Dex snapshot at import; cron/OHLCV refines entry/peak (not equal resets).
       `  ${quality.qualityPassed}, ${quality.isHighRisk}, 'published', 'tracking',`,
       `  ${sqlLiteral(bondSig)}, null, 'returned', false`,
       `from public.callers c`,

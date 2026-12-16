@@ -142,15 +142,19 @@ export async function ingestCallerCall(profileId: string, body: unknown) {
       entry_liquidity_usd: dex.liquidityUsd,
       peak_mc: priced.peakMc,
       current_mc: priced.currentMc,
-      quality_passed: quality.qualityPassed,
+      quality_passed:
+        quality.qualityPassed && priced.entryMc >= 5_000 && priced.entryMc > 2,
       is_high_risk: quality.isHighRisk,
       moderation_status: moderationStatus,
-      tracking_status: moderationStatus === "published" ? "tracking" : "tracking",
+      tracking_status:
+        priced.entryMc <= 2 || !(priced.entryMc > 0) ? "untracked" : "tracking",
       bond_tx_signature: input.bond_tx_signature,
       bond_amount_ui: bondCheck.receivedUi ?? config.RHIVE_CALLER_SUBMIT_BOND_TOKENS,
       bond_status: "locked",
       is_demo: false,
-      is_win: priced.sustained2xWin && !priced.quality.isHighRisk,
+      is_win:
+        priced.entryMc >= 5_000 &&
+        priced.peakMc >= priced.entryMc * config.CALLER_WIN_PEAK_MULTIPLE,
       win_eligible_since: priced.winEligibleSinceIso,
     })
     .select("id")
