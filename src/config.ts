@@ -66,6 +66,8 @@ const EnvSchema = z.object({
   /** Pools below this USD liquidity are ignored for MC (avoids $0.03 puddles). */
   CALLER_MIN_POOL_LIQUIDITY_USD: z.coerce.number().nonnegative().default(5_000),
   CALLER_MIN_PAIR_AGE_MINUTES: z.coerce.number().int().nonnegative().default(60),
+  /** Birdeye Data Services — required for /callers MC, entry, and peak. */
+  BIRDEYE_API_KEY: z.string().min(10).optional(),
   /** Cap peak/entry multiple from chart backfill (blocks LAURA/BEAT-style spikes). */
   CALLER_MAX_PEAK_MULTIPLE: z.coerce.number().positive().default(150),
   CALLERS_SHOW_DEMO: z.string().optional(),
@@ -184,6 +186,7 @@ function loadConfig() {
     CALLER_MIN_LIQUIDITY_USD: data.CALLER_MIN_LIQUIDITY_USD,
     CALLER_MIN_POOL_LIQUIDITY_USD: data.CALLER_MIN_POOL_LIQUIDITY_USD,
     CALLER_MIN_PAIR_AGE_MINUTES: data.CALLER_MIN_PAIR_AGE_MINUTES,
+    BIRDEYE_API_KEY: data.BIRDEYE_API_KEY?.trim() || undefined,
     CALLER_MAX_PEAK_MULTIPLE: data.CALLER_MAX_PEAK_MULTIPLE,
     CALLERS_SHOW_DEMO: data.CALLERS_SHOW_DEMO === "true",
     CALLER_WIN_SUSTAIN_MINUTES: data.CALLER_WIN_SUSTAIN_MINUTES,

@@ -3,7 +3,7 @@ import {
   isPlaceholderEntryMc,
   mergeMcTracking,
 } from "../lib/callerMcMath.js";
-import { evaluateDexQuality } from "./dexscreener.js";
+import { evaluateCallerMarketQuality } from "./birdeye.js";
 import { fetchCallerTokenPricesBatch } from "./callerPriceTracker.js";
 import {
   FORCE_REPRICE_SYMBOLS,
@@ -11,10 +11,10 @@ import {
   peakLooksFake,
 } from "../lib/callerUntracked.js";
 import {
-  callNeedsGeckoPeakBackfill,
-  estimateMcBoundsFromGecko,
-  type GeckoMcBounds,
-} from "./geckoCallPeak.js";
+  callNeedsChartPeakBackfill,
+  estimateMcBoundsFromBirdeye,
+  type BirdeyeMcBounds,
+} from "./birdeyeCallMc.js";
 import { refreshAllCallerRanksDb, refreshCallerStatsDb } from "./callerAnalytics.js";
 
 type CallRow = {
@@ -168,7 +168,7 @@ export async function reconcileCallerCallPrices(options?: {
   let restored = 0;
   let geckoPeaks = 0;
   let markedUntracked = 0;
-  const geckoBoundsCache = new Map<string, GeckoMcBounds>();
+  const chartBoundsCache = new Map<string, BirdeyeMcBounds>();
 
   for (const row of list) {
     const ca = row.token_ca.trim();
@@ -199,12 +199,9 @@ export async function reconcileCallerCallPrices(options?: {
 
     if (live && live.tokenCa === ca) {
       currentMc = live.marketCapUsd;
-      const priceUsd = live.priceUsd ?? 0;
-
       const reestablish = shouldReestablishMc(row, live.pairAddress, repairPoolMc, entryMc, peakMc);
       const useChart =
-        priceUsd > 0 &&
-        (reestablish || callNeedsGeckoPeakBackfill({ entryMc, peakMc, currentMc, calledAt }));
+        reestablish || callNeedsChartPeakBackfill({ entryMc, peakMc, currentMc, calledAt });
 
       if (reestablish) {
         priorWin = false;
@@ -214,17 +211,15 @@ export async function reconcileCallerCallPrices(options?: {
       }
 
       if (useChart) {
-        const boundsKey = `${ca}:${Math.floor(calledAt.getTime() / 1000)}:${live.pairAddress ?? ""}`;
-        let bounds = geckoBoundsCache.get(boundsKey);
+        const boundsKey = `${ca}:${Math.floor(calledAt.getTime() / 1000)}`;
+        let bounds = chartBoundsCache.get(boundsKey);
         if (!bounds) {
-          bounds = await estimateMcBoundsFromGecko({
+          bounds = await estimateMcBoundsFromBirdeye({
             tokenCa: ca,
             calledAt,
             currentMc,
-            currentPriceUsd: priceUsd,
-            pairAddress: live.pairAddress,
           });
-          geckoBoundsCache.set(boundsKey, bounds);
+          chartBoundsCache.set(boundsKey, bounds);
         }
         if (bounds.entryMc && bounds.entryMc > 0) entryMc = bounds.entryMc;
         if (bounds.peakMc && bounds.peakMc > 0) {
@@ -239,7 +234,6 @@ export async function reconcileCallerCallPrices(options?: {
           storedPeak: peakMc,
           liveCurrent: currentMc,
           calledAt,
-          priceChange: live.priceChange,
           establishEntryFromLive: isPlaceholderEntryMc(entryMc),
         });
         entryMc = merged.entryMc;
@@ -249,7 +243,7 @@ export async function reconcileCallerCallPrices(options?: {
 
       peakMc = clampPeakToCap(entryMc, Math.max(peakMc, currentMc, entryMc));
 
-      const quality = evaluateDexQuality(live);
+      const quality = evaluateCallerMarketQuality(live);
       isHighRisk = quality.isHighRisk;
       qualityPassed = quality.qualityPassed;
       if (live.symbol) tokenSymbol = live.symbol;
@@ -323,7 +317,7 @@ export async function reconcileCallerCallPrices(options?: {
     };
     if (live) {
       patchBody.entry_liquidity_usd = live.liquidityUsd;
-      patchBody.pair_address = live.pairAddress;
+      if (live.pairAddress) patchBody.pair_address = live.pairAddress;
     }
 
     const patch = await supabase.from("caller_calls").update(patchBody).eq("id", row.id);

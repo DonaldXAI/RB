@@ -42,10 +42,11 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
     minQualityCallsForRank: config.CALLER_MIN_QUALITY_CALLS_FOR_RANK,
     leaderboardPeriods: LEADERBOARD_PERIODS,
     disclaimer:
-      "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and on-chain market cap via DexScreener.",
+      "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and token market cap via Birdeye.",
     trackingNote:
-      `${CALLER_PRICE_TRACKING_NOTE} Entry MC is set when RaidHive first indexes the call; peak uses Dex windows and chart highs on that pool. Past pumps before tracking may be understated.`,
-    priceTrackingRule: "max_liquidity_base",
+      `${CALLER_PRICE_TRACKING_NOTE} Entry MC uses Birdeye mcap at post time; peak uses mcap OHLCV from call time forward.`,
+    priceTrackingRule: "birdeye_token_mcap",
+    priceDataSource: "birdeye",
   });
 });
 

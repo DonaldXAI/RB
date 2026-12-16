@@ -3,7 +3,7 @@
 ## Backend / data
 
 1. Supabase: run `sql/callers_untracked_v5.sql` (adds `tracking_status = untracked`, quality_calls gate, rank ≥ 3).
-2. Render: deploy latest backend (pump-pool excluded, Gecko repricing, untracked calls hidden from public API).
+2. Render: set `BIRDEYE_API_KEY`, deploy backend (Birdeye token mcap + mcap OHLCV).
 3. One repair pass: set `CALLER_REPAIR_POOL_MC=true`, deploy, confirm logs show `markedUntracked` + `geckoPeaks`; remove flag after.
 4. Spot-check `GET /api/callers/by-handle/:handle` for sample handles: symbol matches Dex for CA, no $1 rows in response, `peakMc >= currentMc`.
 

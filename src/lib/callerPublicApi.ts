@@ -115,7 +115,7 @@ export function mapCallRow(
           sustainedForWin,
           chartSustainUsed: peakMeetsWin && sustainedForWin,
           mcSeriesPublic: false,
-          note: "Win requires a 5m chart close ≥ 2× entry on the tracked base pool. Stored winEligibleSince comes from that candle when available.",
+          note: "Win requires a Birdeye mcap candle close ≥ 2× entry (sustain window). Stored winEligibleSince comes from that candle when available.",
         },
     isRug: row.is_rug === true,
     isHighRisk: row.is_high_risk === true,
@@ -128,8 +128,8 @@ export function mapCallRow(
       ? null
       : {
           poolAddress: pairAddress,
-          poolSide: "base" as const,
-          selectionRule: "max_liquidity_base" as const,
+          poolSide: priceUnavailable ? null : ("token" as const),
+          selectionRule: "birdeye_token_mcap" as const,
           note: priceUnavailable
             ? "No qualified AMM pool for this mint right now — call is listed without entry/peak MC."
             : CALLER_PRICE_TRACKING_NOTE,

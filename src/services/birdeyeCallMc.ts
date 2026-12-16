@@ -1,0 +1,174 @@
+import { config } from "../config.js";
+import { assertBirdeyeConfigured } from "./birdeye.js";
+import { isValidSolanaMint } from "./dexscreener.js";
+
+const BIRDEYE_BASE = "https://public-api.birdeye.so";
+
+export type BirdeyeMcBounds = {
+  entryMc: number | null;
+  peakMc: number | null;
+  sustained2xWin: boolean;
+  winEligibleSinceIso: string | null;
+};
+
+type McapCandle = { ts: number; open: number; high: number; close: number };
+
+function clampPeakMc(entryMc: number, peakMc: number): number {
+  if (!(entryMc > 0) || !(peakMc > 0)) return peakMc;
+  return Math.min(peakMc, entryMc * config.CALLER_MAX_PEAK_MULTIPLE);
+}
+
+async function fetchMcapOhlcv(input: {
+  tokenCa: string;
+  timeFrom: number;
+  timeTo: number;
+  interval: string;
+}): Promise<McapCandle[]> {
+  assertBirdeyeConfigured();
+  const qs = new URLSearchParams({
+    address: input.tokenCa,
+    type: input.interval,
+    time_from: String(input.timeFrom),
+    time_to: String(input.timeTo),
+    chart_type: "mcap",
+    currency: "usd",
+    ui_amount_mode: "scaled",
+    padding: "false",
+    outlier: "true",
+  });
+  const url = `${BIRDEYE_BASE}/defi/v3/ohlcv?${qs}`;
+  try {
+    const response = await fetch(url, {
+      headers: {
+        "X-API-KEY": config.BIRDEYE_API_KEY!,
+        "x-chain": "solana",
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!response.ok) return [];
+    const body = (await response.json()) as {
+      success?: boolean;
+      data?: { items?: Array<{ o?: number; h?: number; c?: number; unix_time?: number }> };
+    };
+    const items = body.data?.items ?? [];
+    const candles: McapCandle[] = [];
+    for (const row of items) {
+      const ts = row.unix_time;
+      const open = row.o;
+      const high = row.h;
+      const close = row.c;
+      if (typeof ts === "number" && open! > 0 && high! > 0 && close! > 0) {
+        candles.push({ ts, open: open!, high: high!, close: close! });
+      }
+    }
+    candles.sort((a, b) => a.ts - b.ts);
+    return candles;
+  } catch {
+    return [];
+  }
+}
+
+function pickCandlesSinceCall(candles: McapCandle[], calledUnix: number, intervalSec: number): McapCandle[] {
+  const since: McapCandle[] = [];
+  for (const c of candles) {
+    if (c.ts + intervalSec < calledUnix) continue;
+    since.push(c);
+  }
+  return since.length ? since : candles.filter((c) => c.ts <= calledUnix).slice(-1);
+}
+
+function analyzeMcapCandles(candles: McapCandle[], entryMc: number): {
+  peakMc: number;
+  sustained2xWin: boolean;
+  winEligibleSinceIso: string | null;
+} {
+  const doubleThreshold = entryMc * 2;
+  let peakClose = 0;
+  let peakSustainedHigh = 0;
+
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i]!;
+    peakClose = Math.max(peakClose, c.close);
+
+    const next = candles[i + 1];
+    const wickOk =
+      c.high <= c.close * 1.15 || (next !== undefined && next.close >= c.high * 0.45);
+    if (wickOk && c.high > peakSustainedHigh) peakSustainedHigh = c.high;
+
+    if (c.close >= doubleThreshold) {
+      return {
+        peakMc: Math.max(peakClose, peakSustainedHigh),
+        sustained2xWin: true,
+        winEligibleSinceIso: new Date(c.ts * 1000).toISOString(),
+      };
+    }
+  }
+
+  return {
+    peakMc: Math.max(peakClose, peakSustainedHigh),
+    sustained2xWin: false,
+    winEligibleSinceIso: null,
+  };
+}
+
+function intervalForCall(calledAt: Date): { type: string; seconds: number } {
+  const ageHours = (Date.now() - calledAt.getTime()) / 3_600_000;
+  if (ageHours <= 14 * 24) return { type: "5m", seconds: 300 };
+  if (ageHours <= 90 * 24) return { type: "1H", seconds: 3600 };
+  return { type: "4H", seconds: 14_400 };
+}
+
+/** Entry = mcap OHLCV open at/after post time; peak from sustained highs; win on 5m-style close ≥ 2×. */
+export async function estimateMcBoundsFromBirdeye(input: {
+  tokenCa: string;
+  calledAt: Date;
+  currentMc: number;
+}): Promise<BirdeyeMcBounds> {
+  const empty: BirdeyeMcBounds = {
+    entryMc: null,
+    peakMc: null,
+    sustained2xWin: false,
+    winEligibleSinceIso: null,
+  };
+  const ca = input.tokenCa.trim();
+  if (!isValidSolanaMint(ca) || !(input.currentMc > 0)) return empty;
+
+  const calledUnix = Math.floor(input.calledAt.getTime() / 1000);
+  const { type, seconds } = intervalForCall(input.calledAt);
+  const timeFrom = Math.max(0, calledUnix - seconds * 2);
+  const timeTo = Math.floor(Date.now() / 1000);
+
+  let candles = await fetchMcapOhlcv({ tokenCa: ca, timeFrom, timeTo, interval: type });
+  if (!candles.length && type !== "5m") {
+    candles = await fetchMcapOhlcv({
+      tokenCa: ca,
+      timeFrom,
+      timeTo,
+      interval: "5m",
+    });
+  }
+  if (!candles.length) return empty;
+
+  const since = pickCandlesSinceCall(candles, calledUnix, seconds);
+  const entryMc = since[0]!.open;
+  const { peakMc: rawPeak, sustained2xWin, winEligibleSinceIso } = analyzeMcapCandles(since, entryMc);
+  let peakMc = clampPeakMc(entryMc, Math.max(rawPeak, entryMc, input.currentMc));
+
+  return {
+    entryMc: clampPeakMc(entryMc, entryMc),
+    peakMc,
+    sustained2xWin,
+    winEligibleSinceIso,
+  };
+}
+
+export function callNeedsChartPeakBackfill(input: {
+  entryMc: number;
+  peakMc: number;
+  currentMc: number;
+  calledAt: Date;
+}): boolean {
+  const ageMin = (Date.now() - input.calledAt.getTime()) / 60_000;
+  return ageMin >= 15;
+}
