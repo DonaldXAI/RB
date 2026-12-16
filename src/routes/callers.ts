@@ -8,6 +8,7 @@ import { callersIngestLimiter, callersReadLimiter } from "../middleware/rateLimi
 import { currentUser, requireUser } from "../middleware/auth.js";
 import { attachOptionalUser } from "../middleware/optionalUser.js";
 import { config, HttpError, parseBody, supabase, throwDb } from "../config.js";
+import { MARKET_RULES } from "../lib/callerMarketRules.js";
 import { CALLER_PRICE_TRACKING_NOTE } from "../services/callerPriceTracker.js";
 import { normalizeCallerHandle, ingestCallerCall } from "../services/callerIngest.js";
 import { resolveRhiveTierForWallet } from "../services/rhiveBalance.js";
@@ -37,9 +38,18 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
     submitBondTokens: config.RHIVE_CALLER_SUBMIT_BOND_TOKENS,
     bondEscrowWallet: config.RHIVE_CALLER_BOND_ESCROW_WALLET ?? null,
     rhiveJupiterUrl: mint ? `https://jup.ag/swap/USDC-${mint}` : null,
-    winMultipleThreshold: 2,
+    winMultipleThreshold: config.CALLER_WIN_PEAK_MULTIPLE,
     winSustainMinutes: config.CALLER_WIN_SUSTAIN_MINUTES,
     minQualityCallsForRank: config.CALLER_MIN_QUALITY_CALLS_FOR_RANK,
+    marketRules: {
+      hitPeakMultiple: config.CALLER_WIN_PEAK_MULTIPLE,
+      minEntryMcUsd: MARKET_RULES.minEntryMcUsd,
+      minLiquidityUsd: config.CALLER_MIN_POOL_LIQUIDITY_USD,
+      minMeasuredCallsForRank: config.CALLER_MIN_QUALITY_CALLS_FOR_RANK,
+      trackingDays: config.CALLER_TRACKING_DAYS,
+      rugCurrentRatio: MARKET_RULES.rugCurrentRatio,
+      winDefinition: "peak_ath_2x",
+    },
     leaderboardPeriods: LEADERBOARD_PERIODS,
     disclaimer:
       "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and token market cap via Birdeye.",

@@ -1,7 +1,8 @@
 import { config } from "../config.js";
 import { isPlaceholderEntryMc } from "./callerMcMath.js";
+import { MARKET_RULES } from "./callerMarketRules.js";
 
-export const MIN_TRACKED_ENTRY_MC_USD = 5_000;
+export const MIN_TRACKED_ENTRY_MC_USD = MARKET_RULES.minEntryMcUsd;
 
 /** Symbols that must be re-priced from CA or marked untracked (seed / wrong-pool artifacts). */
 export const FORCE_REPRICE_SYMBOLS = new Set([

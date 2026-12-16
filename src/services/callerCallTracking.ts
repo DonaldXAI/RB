@@ -1,4 +1,5 @@
 import { config, supabase, throwDb } from "../config.js";
+import { callHit2x, trackingCompleteAgeDays } from "../lib/callerMarketRules.js";
 import {
   isPlaceholderEntryMc,
   mergeMcTracking,
@@ -66,42 +67,16 @@ function recomputeWinState(input: {
   entryMc: number;
   peakMc: number;
   winEligibleSince: Date | null;
-  isWin: boolean;
   isRug: boolean;
-  calledAt: Date;
-  minutesSinceCall: number;
-  now: Date;
 }): { winEligibleSince: Date | null; isWin: boolean } {
   if (input.isRug) {
     return { winEligibleSince: null, isWin: false };
   }
-  const sustainMs = config.CALLER_WIN_SUSTAIN_MINUTES * 60 * 1000;
-  let winEligibleSince = input.winEligibleSince;
-  const hitDouble = input.entryMc > 0 && input.peakMc >= input.entryMc * 2;
-  if (hitDouble) {
-    if (!winEligibleSince) {
-      winEligibleSince = input.now;
-    }
-  } else {
-    winEligibleSince = null;
-  }
-  if (input.isWin) {
-    return { winEligibleSince: input.winEligibleSince, isWin: true };
-  }
-  let isWin = false;
-  if (hitDouble) {
-    const matured = input.minutesSinceCall >= config.CALLER_WIN_SUSTAIN_MINUTES;
-    if (matured) {
-      const since =
-        winEligibleSince ??
-        new Date(input.calledAt.getTime() + sustainMs);
-      return { winEligibleSince: since, isWin: true };
-    }
-    if (winEligibleSince && input.now.getTime() - winEligibleSince.getTime() >= sustainMs) {
-      isWin = true;
-    }
-  }
-  return { winEligibleSince, isWin };
+  const isWin = callHit2x(input.entryMc, input.peakMc, false);
+  return {
+    winEligibleSince: isWin ? input.winEligibleSince : null,
+    isWin,
+  };
 }
 
 function shouldReestablishMc(
@@ -116,8 +91,6 @@ function shouldReestablishMc(
   if (FORCE_REPRICE_SYMBOLS.has(sym)) return true;
   if (entryLooksUnpriced(entryMc)) return true;
   if (peakLooksFake(entryMc, peakMc)) return true;
-  if (!row.pair_address && livePair) return true;
-  if (livePair && row.pair_address && livePair !== row.pair_address) return true;
   return false;
 }
 
@@ -194,8 +167,9 @@ export async function reconcileCallerCallPrices(options?: {
     let chartSustained2x = false;
     let chartWinSinceIso: string | null = null;
 
+    const trackDays = trackingCompleteAgeDays();
     let trackingStatus: "tracking" | "completed" | "untracked" =
-      ageDays >= 7 ? "completed" : "tracking";
+      ageDays >= trackDays ? "completed" : "tracking";
 
     if (live && live.tokenCa === ca) {
       currentMc = live.marketCapUsd;
@@ -249,7 +223,7 @@ export async function reconcileCallerCallPrices(options?: {
       if (live.symbol) tokenSymbol = live.symbol;
       if (live.name) tokenName = live.name;
 
-      if (entryLooksUnpriced(entryMc) || peakLooksFake(entryMc, peakMc)) {
+      if (entryLooksUnpriced(entryMc) || entryMc < 5_000) {
         trackingStatus = "untracked";
         qualityPassed = false;
         priorWin = false;
@@ -282,23 +256,15 @@ export async function reconcileCallerCallPrices(options?: {
     let winEligibleSince: Date | null = priorWinEligible;
     let finalWin = priorWin;
 
-    if (!isRug && chartSustained2x && chartWinSinceIso) {
-      finalWin = true;
-      winEligibleSince = new Date(chartWinSinceIso);
-    } else {
-      const win = recomputeWinState({
-        entryMc,
-        peakMc,
-        winEligibleSince: priorWinEligible,
-        isWin: priorWin,
-        isRug,
-        calledAt,
-        minutesSinceCall: minutesSince,
-        now,
-      });
-      finalWin = isRug ? false : win.isWin;
-      winEligibleSince = isRug ? null : win.winEligibleSince;
-    }
+    const win = recomputeWinState({
+      entryMc,
+      peakMc,
+      winEligibleSince:
+        chartWinSinceIso && chartSustained2x ? new Date(chartWinSinceIso) : priorWinEligible,
+      isRug,
+    });
+    finalWin = win.isWin;
+    winEligibleSince = win.winEligibleSince;
 
     const patchBody: Record<string, unknown> = {
       entry_mc: entryMc,

@@ -83,7 +83,9 @@ export function mapCallRow(
   const winEligibleSinceRaw = row.win_eligible_since as string | null | undefined;
   const winEligibleSince = winEligibleSinceRaw ? new Date(winEligibleSinceRaw).toISOString() : null;
   const sustainMin = config.CALLER_WIN_SUSTAIN_MINUTES;
-  const peakMeetsWin = !priceUnavailable && storedEntryMc > 0 && storedPeakMc >= storedEntryMc * 2;
+  const winMult = config.CALLER_WIN_PEAK_MULTIPLE;
+  const peakMeetsWin =
+    !priceUnavailable && storedEntryMc > 0 && storedPeakMc >= storedEntryMc * winMult;
   const sustainedForWin =
     row.is_win === true ||
     (peakMeetsWin &&
@@ -108,7 +110,7 @@ export function mapCallRow(
     winAudit: locked
       ? null
       : {
-          requiredPeakMultiple: 2,
+          requiredPeakMultiple: winMult,
           sustainMinutes: sustainMin,
           peakMultiple: peakMultiple === null ? 0 : Number(peakMultiple.toFixed(2)),
           peakMeetsThreshold: peakMeetsWin,

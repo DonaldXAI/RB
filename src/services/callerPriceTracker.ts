@@ -9,7 +9,7 @@ import {
   fetchBirdeyeToken,
   fetchBirdeyeTokensBatch,
 } from "./birdeye.js";
-import { isValidSolanaMint } from "./dexscreener.js";
+import { isValidSolanaMint } from "../lib/solanaMint.js";
 
 export type CallerPriceSnapshot = BirdeyeTokenSnapshot & {
   poolSelection: "birdeye_token_mcap";

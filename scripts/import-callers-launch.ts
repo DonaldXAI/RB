@@ -79,6 +79,7 @@ function mapPair(ca: string, pair: DexPair | undefined): DexSnap | null {
   };
 }
 
+/** Legacy one-off seed only — production pricing is Birdeye via `callerPriceTracker`. */
 async function fetchDexScreenerTokensBatch(tokenCas: string[]): Promise<Map<string, DexSnap>> {
   const unique = [...new Set(tokenCas.map((c) => c.trim()).filter(isValidSolanaMint))];
   const out = new Map<string, DexSnap>();

@@ -63,17 +63,22 @@ const EnvSchema = z.object({
   /** Base58-encoded secret key for bond escrow (hot wallet). Not named *PRIVATE_KEY* (keyless env guard). */
   RHIVE_CALLER_BOND_ESCROW_SIGNER: z.string().min(32).optional(),
   CALLER_MIN_LIQUIDITY_USD: z.coerce.number().nonnegative().default(10_000),
-  /** Pools below this USD liquidity are ignored for MC (avoids $0.03 puddles). */
-  CALLER_MIN_POOL_LIQUIDITY_USD: z.coerce.number().nonnegative().default(5_000),
+  /** Pools below this USD liquidity are ignored for MC (market boards often use ~$1k). */
+  CALLER_MIN_POOL_LIQUIDITY_USD: z.coerce.number().nonnegative().default(1_000),
   CALLER_MIN_PAIR_AGE_MINUTES: z.coerce.number().int().nonnegative().default(60),
   /** Birdeye Data Services — required for /callers MC, entry, and peak. */
   BIRDEYE_API_KEY: z.string().min(10).optional(),
   /** Cap peak/entry multiple from chart backfill (blocks LAURA/BEAT-style spikes). */
   CALLER_MAX_PEAK_MULTIPLE: z.coerce.number().positive().default(150),
   CALLERS_SHOW_DEMO: z.string().optional(),
-  CALLER_WIN_SUSTAIN_MINUTES: z.coerce.number().int().positive().default(5),
-  /** Leaderboard rank requires at least this many quality_passed published calls. */
-  CALLER_MIN_QUALITY_CALLS_FOR_RANK: z.coerce.number().int().positive().default(2),
+  /** Optional: chart-close sustain for winAudit only (display win uses peak 2×). */
+  CALLER_WIN_SUSTAIN_MINUTES: z.coerce.number().int().nonnegative().default(5),
+  /** Peak ≥ entry × this multiple counts as a win when not rugged (market default 2×). */
+  CALLER_WIN_PEAK_MULTIPLE: z.coerce.number().positive().default(2),
+  /** Days to track peak MC before marking call completed. */
+  CALLER_TRACKING_DAYS: z.coerce.number().int().positive().default(7),
+  /** Leaderboard rank requires at least this many measured calls (market norm ~5). */
+  CALLER_MIN_QUALITY_CALLS_FOR_RANK: z.coerce.number().int().positive().default(5),
   MIN_DAYS_VERIFIED_BEFORE_PAYOUT: z.coerce.number().int().min(0).max(30).default(1),
   ELIGIBILITY_AI_REVIEWS_MAX_PER_UTC_DAY: z.coerce.number().int().positive().max(20).default(5),
   /** Pools at or above this USDC need admin compliance approval before deposit. */
@@ -190,6 +195,8 @@ function loadConfig() {
     CALLER_MAX_PEAK_MULTIPLE: data.CALLER_MAX_PEAK_MULTIPLE,
     CALLERS_SHOW_DEMO: data.CALLERS_SHOW_DEMO === "true",
     CALLER_WIN_SUSTAIN_MINUTES: data.CALLER_WIN_SUSTAIN_MINUTES,
+    CALLER_WIN_PEAK_MULTIPLE: data.CALLER_WIN_PEAK_MULTIPLE,
+    CALLER_TRACKING_DAYS: data.CALLER_TRACKING_DAYS,
     CALLER_MIN_QUALITY_CALLS_FOR_RANK: data.CALLER_MIN_QUALITY_CALLS_FOR_RANK,
     callersModuleEnabled: Boolean(
       RHIVE_MINT_ADDRESS && data.RHIVE_CALLER_BOND_ESCROW_WALLET?.trim(),

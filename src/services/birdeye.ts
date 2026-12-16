@@ -1,5 +1,5 @@
 import { config, HttpError } from "../config.js";
-import { isValidSolanaMint } from "./dexscreener.js";
+import { isValidSolanaMint } from "../lib/solanaMint.js";
 
 const BIRDEYE_BASE = "https://public-api.birdeye.so";
 

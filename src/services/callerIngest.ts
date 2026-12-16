@@ -3,7 +3,7 @@ import { config, HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { normalizeXUsername, requireProfileWallet } from "../lib/callerAlpha.js";
 import { refreshAllCallerRanksDb, refreshCallerStatsDb } from "./callerAnalytics.js";
 import { notifyCallerAdmin } from "./callerAdminNotify.js";
-import { isValidSolanaMint } from "./dexscreener.js";
+import { isValidSolanaMint } from "../lib/solanaMint.js";
 import { resolveMcForNewCallerCall } from "./callerPriceTracker.js";
 import { getRhiveMintDecimals } from "./rhiveMintMeta.js";
 import { bondEscrowCanSign, returnCallerBondToWallet } from "./rhiveBondEscrow.js";

@@ -53,7 +53,7 @@ Columns: Rank, Caller (avatar, handle, platform icon, verified badge), Alpha Sco
 
 **Avg Peak column:** if `stats.avgPeakMultiple === null`, show **—** (never `0.00x`, never fake `1.00x`). If number, format e.g. `2.4x`.
 
-**Footer micro-copy:** show `disclaimer` from config under the table. Add an info icon or “How we track” popover using `trackingNote` from the same config response.
+**Footer micro-copy:** show `disclaimer` from config under the table (`priceDataSource: "birdeye"`). Add an info icon or “How we track” popover using `trackingNote` from the same config response. Do **not** say DexScreener in page hero — MC is Birdeye; chart link may still use `dexscreenerUrl`.
 
 ### Live feed
 
@@ -85,7 +85,7 @@ Poll every 30–60s when Alpha Pro + **Live feed** toggle on (default **on** for
 
 **Caller stats row:** same null rules — `avgPeakMultiple === null` → **—**. Win rate / rug rate as % with 1 decimal max.
 
-**Call history table:** only what API returns (dead/low-MC calls are server-hidden). Columns: time, symbol, entry MC, peak MC, current MC, **peakMultiple** (e.g. `1.8x`), win/rug chips. Primary external link per row: **`dexscreenerUrl`**; secondary `postUrl` (“View post”). Format MC compact (`$1.4K`, `$2.3M`).
+**Call history table:** render every call the API returns. When **`priceUnavailable: true`**, show symbol/CA/post/time but MC columns as **—** + chip “MC not verified” (do not hide the row). When priced: entry/peak/current MC, **peakMultiple**, win/rug/high-risk chips. `priceTracking.verified` / `selectionRule: birdeye_token_mcap`. Chart link: **`dexscreenerUrl`**; post: **`postUrl`**. Compact MC: `$1.4K`, `$2.3M`.
 
 **Share:** copy profile URL `https://raidhive.xyz/callers/@{handle}`; use Web Share API when available.
 

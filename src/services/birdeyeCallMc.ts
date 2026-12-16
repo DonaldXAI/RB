@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import { assertBirdeyeConfigured } from "./birdeye.js";
-import { isValidSolanaMint } from "./dexscreener.js";
+import { isValidSolanaMint } from "../lib/solanaMint.js";
 
 const BIRDEYE_BASE = "https://public-api.birdeye.so";
 
