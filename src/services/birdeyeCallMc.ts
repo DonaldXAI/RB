@@ -120,6 +120,15 @@ function analyzeMcapCandles(candles: McapCandle[], entryMc: number): {
   };
 }
 
+/** When close-based peak is flat, allow capped candle highs (PUMPC-style real runs). */
+function peakFromCandleHighs(candles: McapCandle[], entryMc: number): number {
+  let high = entryMc;
+  for (const c of candles) {
+    if (c.high > high) high = c.high;
+  }
+  return clampPeakMc(entryMc, high);
+}
+
 function intervalForCall(calledAt: Date): { type: string; seconds: number } {
   const ageHours = (Date.now() - calledAt.getTime()) / 3_600_000;
   if (ageHours <= 14 * 24) return { type: "5m", seconds: 300 };
@@ -182,8 +191,13 @@ export async function estimateMcBoundsFromBirdeye(input: {
     }
   }
 
-  const liveHint = input.currentMc > 0 ? input.currentMc : 0;
-  const peakMc = clampPeakMc(entryMc, Math.max(rawPeak, entryMc, liveHint));
+  if (rawPeak <= entryMc * 1.001) {
+    const wickPeak = peakFromCandleHighs(since, entryMc);
+    if (wickPeak > rawPeak) rawPeak = wickPeak;
+  }
+
+  /** Peak from OHLCV only — never fold in live token MC (prevents LUCI-style spikes). */
+  const peakMc = clampPeakMc(entryMc, Math.max(rawPeak, entryMc));
 
   return {
     entryMc: clampPeakMc(entryMc, entryMc),

@@ -9,6 +9,7 @@ import {
   MIN_TRACKED_ENTRY_MC_USD,
   entryLooksUnpriced,
   peakLooksFake,
+  peakInflatedByLiveOnly,
   trustPeakAndWinFromLiquidity,
 } from "../lib/callerUntracked.js";
 import {
@@ -303,7 +304,7 @@ export async function reconcileCallerCallPrices(options?: {
       if (bounds.entryMc && bounds.entryMc > 0) {
         entryMc = bounds.entryMc;
         if (bounds.peakMc && bounds.peakMc > bounds.entryMc) {
-          peakMc = clampPeakToCap(entryMc, Math.max(bounds.peakMc, chartCurrentMc));
+          peakMc = clampPeakToCap(entryMc, bounds.peakMc);
           chartReplacedPeak = true;
           chartPeaks += 1;
         }
@@ -318,16 +319,31 @@ export async function reconcileCallerCallPrices(options?: {
         establishEntryFromLive: isPlaceholderEntryMc(entryMc),
       });
       entryMc = merged.entryMc;
-      peakMc = merged.peakMc;
       currentMc = merged.currentMc;
+      const storedPeakBeforeLive = peakMc;
+      peakMc = merged.peakMc;
+      if (
+        peakInflatedByLiveOnly({
+          entryMc,
+          storedPeak: storedPeakBeforeLive,
+          liveCurrent: currentMc,
+          chartReplacedPeak,
+        }) ||
+        peakLooksFake(entryMc, peakMc)
+      ) {
+        peakMc = clampPeakToCap(entryMc, Math.max(entryMc, storedPeakBeforeLive));
+      }
     }
 
-    if (entryLooksUnpriced(entryMc)) {
+    const needsDexEntry =
+      entryLooksUnpriced(entryMc) ||
+      (row.tracking_status === "untracked" && entryMc < MIN_TRACKED_ENTRY_MC_USD);
+    if (needsDexEntry) {
       const dexMc = await fetchDexScreenerMarketCapUsd(ca);
       if (dexMc && dexMc.marketCapUsd > 0) {
         entryMc = dexMc.marketCapUsd;
         currentMc = dexMc.marketCapUsd;
-        peakMc = Math.max(peakMc, dexMc.marketCapUsd);
+        peakMc = Math.max(peakMc, entryMc);
         if (entryLiquidityUsd === null && dexMc.liquidityUsd !== null) {
           entryLiquidityUsd = dexMc.liquidityUsd;
         }
@@ -348,7 +364,7 @@ export async function reconcileCallerCallPrices(options?: {
         entryMc = bounds.entryMc;
       }
       if (bounds.peakMc && bounds.peakMc > entryMc) {
-        peakMc = clampPeakToCap(entryMc, Math.max(bounds.peakMc, currentMc));
+        peakMc = clampPeakToCap(entryMc, bounds.peakMc);
         chartReplacedPeak = true;
         chartPeaks += 1;
         chartWinSinceIso = bounds.winEligibleSinceIso;

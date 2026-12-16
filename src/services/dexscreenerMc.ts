@@ -1,3 +1,8 @@
+export async function dexScreenerHasPair(tokenCa: string): Promise<boolean> {
+  const mc = await fetchDexScreenerMarketCapUsd(tokenCa);
+  return mc !== null && mc.marketCapUsd > 0;
+}
+
 /** Best-effort spot mcap when Birdeye has no snapshot (untracked rescue only). */
 export async function fetchDexScreenerMarketCapUsd(
   tokenCa: string,
