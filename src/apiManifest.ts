@@ -1,6 +1,7 @@
 export const ROUTE_MANIFEST = [
   "GET /health",
   "GET /api",
+  "POST /api/auth/cherry",
   "GET /api/social",
   "GET /api/ads/addons",
   "GET /api/ads/addons/slots",

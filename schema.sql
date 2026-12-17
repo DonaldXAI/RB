@@ -10,6 +10,8 @@ create table public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   is_banned boolean not null default false,
   wallet_address text,
+  /** Cherry person id (launch token cherry_id ?? sub). Null for legacy X-only profiles. */
+  cherry_id text,
   x_username text,
   x_followers integer not null default 0,
   x_followed boolean not null default false,
@@ -27,6 +29,10 @@ create table public.profiles (
 create unique index profiles_wallet_uidx
   on public.profiles (wallet_address)
   where wallet_address is not null;
+
+create unique index profiles_cherry_id_uidx
+  on public.profiles (cherry_id)
+  where cherry_id is not null;
 
 create unique index profiles_x_username_uidx
   on public.profiles (lower(x_username))

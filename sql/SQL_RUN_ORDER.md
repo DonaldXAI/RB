@@ -62,6 +62,7 @@ Run **once**, in order (skip any you know you already applied):
 | 7b | `sql/rhive_utility_extensions.sql` — EA priority columns, ad/campaign queue priority, `user_security_events` |
 | 7c | `sql/telegram_support_bot.sql` — support tickets + bot session state |
 | 7d | **`sql/callers_v1_hardening.sql`** — verified caller leaderboard + `used_transactions.purpose` includes `caller_bond` (replaces draft `callers_leaderboard.sql`) |
+| 7e | **`sql/profiles_cherry_id.sql`** — nullable unique `profiles.cherry_id` for Cherry mini-app auth (`POST /api/auth/cherry`) |
 
 ### Callers launch data (run in order; **v7 last**)
 

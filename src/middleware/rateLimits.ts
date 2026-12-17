@@ -131,6 +131,13 @@ export const telegramSupportWebhookLimiter = limiter({
   keyGenerator: (req) => `tg-wh:${req.ip ?? "unknown"}`,
 });
 
+/** Cherry launch-token exchange (per IP; token itself is short-lived). */
+export const cherryAuthLimiter = limiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  keyGenerator: (req) => `cherry-auth:${req.ip ?? "unknown"}`,
+});
+
 export const callersIngestLimiter = limiter({
   windowMs: 60 * 60 * 1000,
   limit: 12,
