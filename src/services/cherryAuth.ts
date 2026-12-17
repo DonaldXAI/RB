@@ -83,19 +83,6 @@ async function loadProfileByCherryId(
   return (row.data as ProfileRow | null) ?? null;
 }
 
-async function loadProfileByWallet(
-  supabase: SupabaseClient,
-  wallet: string,
-): Promise<ProfileRow | null> {
-  const row = await supabase
-    .from("profiles")
-    .select("id, cherry_id, wallet_address, x_username, is_banned")
-    .eq("wallet_address", wallet)
-    .maybeSingle();
-  if (row.error) throwDb(row.error, "load profile by wallet");
-  return (row.data as ProfileRow | null) ?? null;
-}
-
 async function loadProfileById(supabase: SupabaseClient, id: string): Promise<ProfileRow | null> {
   const row = await supabase
     .from("profiles")
@@ -337,8 +324,14 @@ export async function issueSupabaseSession(
 }
 
 /**
- * Resolve profile by durable cherry_id, with migration from legacy sub-keyed rows
- * and a wallet fallback so wallet switches under the same person stay linked.
+ * Resolve profile by durable Cherry identity only.
+ *
+ * Never adopt a profile because `wallet_address` matches `sub` — wallets are
+ * switchable and can be linked without proving Cherry ownership, so that path
+ * would mint another account's session.
+ *
+ * Legacy migration: first login may have stored `cherry_id = sub`; when a later
+ * token includes a stable `cherry_id`, upgrade that row.
  */
 export async function findOrCreateCherryProfile(
   deps: Pick<CherryAuthDeps, "supabase">,
@@ -364,45 +357,6 @@ export async function findOrCreateCherryProfile(
       if (legacy.is_banned === true) throw new HttpError(403, "This profile is banned");
       profile = await upgradeCherryId(supabase, legacy, stableId);
       return applyVerifiedWallet(supabase, profile, claimWallet);
-    }
-  }
-
-  // 3) Same person, wallet already linked (e.g. token only has sub after upgrade).
-  if (sub) {
-    const byWallet = await loadProfileByWallet(supabase, sub);
-    if (byWallet) {
-      if (byWallet.is_banned === true) throw new HttpError(403, "This profile is banned");
-      if (
-        stableId &&
-        byWallet.cherry_id &&
-        byWallet.cherry_id !== stableId &&
-        byWallet.cherry_id !== sub
-      ) {
-        throw new HttpError(409, "This Solana wallet is already linked to another RaidHive account.");
-      }
-      if (stableId && byWallet.cherry_id === sub) {
-        profile = await upgradeCherryId(supabase, byWallet, stableId);
-        return applyVerifiedWallet(supabase, profile, claimWallet);
-      }
-      if (stableId && !byWallet.cherry_id) {
-        const patched = await supabase
-          .from("profiles")
-          .update({ cherry_id: stableId })
-          .eq("id", byWallet.id)
-          .is("cherry_id", null)
-          .select("id, cherry_id, wallet_address, x_username, is_banned")
-          .maybeSingle();
-        if (patched.error) {
-          const msg = patched.error.message.toLowerCase();
-          if (msg.includes("profiles_cherry_id") || msg.includes("duplicate")) {
-            throw new HttpError(409, "This Cherry identity is already linked to another RaidHive account");
-          }
-          throwDb(patched.error, "set cherry_id from wallet match");
-        }
-        profile = (patched.data as ProfileRow | null) ?? { ...byWallet, cherry_id: stableId };
-        return applyVerifiedWallet(supabase, profile, claimWallet);
-      }
-      return applyVerifiedWallet(supabase, byWallet, claimWallet);
     }
   }
 

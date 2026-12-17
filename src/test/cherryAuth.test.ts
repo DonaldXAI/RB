@@ -401,6 +401,60 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     assert.equal(counters.profileInserts, 1);
   });
 
+  it("does not adopt another account when wallet_address matches sub", async () => {
+    const victimId = randomUUID();
+    const attackerProfileId = randomUUID();
+    const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
+    // Victim already linked this public wallet outside Cherry (no ownership proof).
+    const profiles = new Map<string, Record<string, unknown>>([
+      [
+        victimId,
+        {
+          id: victimId,
+          cherry_id: "victim-stable-id",
+          wallet_address: WALLET,
+          x_username: "victim",
+          is_banned: false,
+        },
+      ],
+    ]);
+    const authUsers = new Map<string, string>();
+    const emailByUserId = new Map<string, string>();
+    const supabase = buildMockSupabase({
+      profileId: attackerProfileId,
+      profiles,
+      authUsers,
+      emailByUserId,
+      counters,
+    });
+
+    const token = await signLaunchToken(keys.privateKey, {
+      cherry_id: "attacker-stable-id",
+      sub: WALLET,
+    });
+
+    await assert.rejects(
+      () =>
+        exchangeCherryLaunchToken(token, {
+          supabase: supabase as never,
+          appId: APP_ID,
+          verifyOptions: { jwks: keys.jwks },
+          createSessionClient: () => ephemeralSessionClient() as never,
+        }),
+      (err: unknown) =>
+        err instanceof HttpError &&
+        err.status === 409 &&
+        /already linked/i.test(err.message),
+    );
+
+    // Never minted the victim session; attacker got a new row then hit wallet exclusivity.
+    assert.equal(counters.createUserCalls, 1);
+    assert.ok(profiles.has(attackerProfileId));
+    assert.equal(profiles.get(attackerProfileId)?.cherry_id, "attacker-stable-id");
+    assert.equal(profiles.get(victimId)?.cherry_id, "victim-stable-id");
+    assert.equal(profiles.get(victimId)?.wallet_address, WALLET);
+  });
+
   it("upgrades legacy sub-keyed profile when cherry_id appears later", async () => {
     const profileId = randomUUID();
     const stableId = "stable-person-99";
