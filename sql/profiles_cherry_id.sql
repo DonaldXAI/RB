@@ -1,5 +1,6 @@
 -- Cherry mini-app identity: stable person id (cherry_id ?? sub from launch token).
 -- Idempotent — safe to re-run in Supabase SQL Editor.
+-- Keep in sync with supabase/migrations/20261217_profiles_cherry_id.sql (same lock).
 --
 -- Security: cherry_id is server-only (Render service_role). Authenticated clients
 -- must not be able to set/squat another person's Cherry identity.

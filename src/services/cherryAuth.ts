@@ -139,10 +139,31 @@ async function applyVerifiedWallet(
   return (updated.data as ProfileRow | null) ?? profile;
 }
 
-async function resolveAuthUserIdByEmail(supabase: SupabaseClient, email: string): Promise<string | null> {
+function isCherryProvisionedAuthUser(user: {
+  app_metadata?: Record<string, unknown> | null;
+} | null | undefined): boolean {
+  const meta = user?.app_metadata ?? {};
+  if (meta.provider === "cherry") return true;
+  const providers = meta.providers;
+  return Array.isArray(providers) && providers.includes("cherry");
+}
+
+/**
+ * Resolve an existing auth user for the synthetic Cherry email only when that
+ * user was provisioned by this path (`app_metadata.provider = cherry`).
+ * Occupancy of the publicly computable mailbox alone is not enough — otherwise
+ * a squatted signup would receive the victim's launch-token session.
+ */
+async function resolveCherryAuthUserByEmail(
+  supabase: SupabaseClient,
+  email: string,
+): Promise<{ id: string } | "missing" | "foreign"> {
   const link = await supabase.auth.admin.generateLink({ type: "magiclink", email });
-  if (link.error) return null;
-  return link.data.user?.id ?? null;
+  if (link.error || !link.data.user?.id) return "missing";
+  const full = await supabase.auth.admin.getUserById(link.data.user.id);
+  if (full.error || !full.data.user) return "missing";
+  if (!isCherryProvisionedAuthUser(full.data.user)) return "foreign";
+  return { id: full.data.user.id };
 }
 
 async function ensureAuthUser(
@@ -152,8 +173,11 @@ async function ensureAuthUser(
 ): Promise<{ id: string; email: string }> {
   const email = cherryAuthEmail(cherryKey);
 
-  const existingId = await resolveAuthUserIdByEmail(supabase, email);
-  if (existingId) return { id: existingId, email };
+  const existing = await resolveCherryAuthUserByEmail(supabase, email);
+  if (existing === "foreign") {
+    throw new HttpError(409, "This Cherry identity is already linked to another RaidHive account");
+  }
+  if (existing !== "missing") return { id: existing.id, email };
 
   const password = randomBytes(32).toString("base64url");
   const created = await supabase.auth.admin.createUser({
@@ -174,8 +198,11 @@ async function ensureAuthUser(
   if (created.error) {
     const msg = created.error.message.toLowerCase();
     if (msg.includes("already") || msg.includes("registered") || created.error.status === 422) {
-      const raced = await resolveAuthUserIdByEmail(supabase, email);
-      if (raced) return { id: raced, email };
+      const raced = await resolveCherryAuthUserByEmail(supabase, email);
+      if (raced === "foreign") {
+        throw new HttpError(409, "This Cherry identity is already linked to another RaidHive account");
+      }
+      if (raced !== "missing") return { id: raced.id, email };
     }
     console.error(`[cherry-auth] createUser failed: ${created.error.message}`);
     throw new HttpError(500, "Something went wrong");

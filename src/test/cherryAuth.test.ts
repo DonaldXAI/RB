@@ -205,8 +205,13 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     authUsers: Map<string, string>;
     emailByUserId: Map<string, string>;
     counters: { createUserCalls: number; profileInserts: number; sharedVerifyOtpCalls: number };
+    /** Optional app_metadata by user id (defaults to Cherry-provisioned). */
+    appMetaByUserId?: Map<string, Record<string, unknown>>;
   }) {
     const { profileId, profiles, authUsers, emailByUserId, counters } = opts;
+    const appMetaByUserId =
+      opts.appMetaByUserId ??
+      new Map<string, Record<string, unknown>>();
     return {
       from(table: string) {
         assert.equal(table, "profiles");
@@ -307,16 +312,25 @@ describe("Cherry auth exchange (Part B response shape)", () => {
               error: null,
             };
           },
-          async createUser(attrs: { email: string }) {
+          async createUser(attrs: {
+            email: string;
+            app_metadata?: Record<string, unknown>;
+          }) {
             counters.createUserCalls += 1;
             authUsers.set(attrs.email, profileId);
             emailByUserId.set(profileId, attrs.email);
+            appMetaByUserId.set(
+              profileId,
+              attrs.app_metadata ?? { provider: "cherry", providers: ["cherry"] },
+            );
             return { data: { user: { id: profileId } }, error: null };
           },
           async getUserById(id: string) {
             const email = emailByUserId.get(id);
             if (!email) return { data: { user: null }, error: { message: "not found" } };
-            return { data: { user: { id, email } }, error: null };
+            const app_metadata =
+              appMetaByUserId.get(id) ?? { provider: "cherry", providers: ["cherry"] };
+            return { data: { user: { id, email, app_metadata } }, error: null };
           },
         },
         async verifyOtp() {
@@ -399,6 +413,43 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     assert.equal(second.profileId, first.profileId);
     assert.equal(counters.createUserCalls, 1);
     assert.equal(counters.profileInserts, 1);
+  });
+
+  it("rejects squatted synthetic emails that are not Cherry-provisioned", async () => {
+    const squatterId = randomUUID();
+    const cherryKey = "stable-person-squat";
+    const email = cherryAuthEmail(cherryKey);
+    const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
+    const profiles = new Map<string, Record<string, unknown>>();
+    const authUsers = new Map<string, string>([[email, squatterId]]);
+    const emailByUserId = new Map<string, string>([[squatterId, email]]);
+    const appMetaByUserId = new Map<string, Record<string, unknown>>([
+      [squatterId, { provider: "email", providers: ["email"] }],
+    ]);
+    const supabase = buildMockSupabase({
+      profileId: randomUUID(),
+      profiles,
+      authUsers,
+      emailByUserId,
+      counters,
+      appMetaByUserId,
+    });
+    const token = await signLaunchToken(keys.privateKey, {
+      cherry_id: cherryKey,
+      sub: WALLET,
+    });
+    await assert.rejects(
+      () =>
+        exchangeCherryLaunchToken(token, {
+          supabase: supabase as never,
+          appId: APP_ID,
+          verifyOptions: { jwks: keys.jwks },
+          createSessionClient: () => ephemeralSessionClient() as never,
+        }),
+      (err: unknown) => err instanceof HttpError && err.status === 409,
+    );
+    assert.equal(counters.createUserCalls, 0);
+    assert.equal(counters.sharedVerifyOtpCalls, 0);
   });
 
   it("blocks banned sub-keyed profiles even when a later cherry_id appears", async () => {

@@ -34,6 +34,36 @@ create unique index profiles_cherry_id_uidx
   on public.profiles (cherry_id)
   where cherry_id is not null;
 
+-- cherry_id is server-only (service_role). See sql/profiles_cherry_id.sql.
+create or replace function public.profiles_block_cherry_id_client_update()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if coalesce(auth.role(), '') = 'service_role' then
+    return new;
+  end if;
+  if current_setting('request.jwt.claim.role', true) = 'service_role' then
+    return new;
+  end if;
+  if new.cherry_id is distinct from old.cherry_id then
+    raise exception 'FORBIDDEN';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_block_cherry_id_client_update on public.profiles;
+create trigger profiles_block_cherry_id_client_update
+  before update on public.profiles
+  for each row execute function public.profiles_block_cherry_id_client_update();
+
+revoke all on function public.profiles_block_cherry_id_client_update() from public, anon, authenticated;
+grant execute on function public.profiles_block_cherry_id_client_update() to service_role;
+revoke update (cherry_id) on table public.profiles from public, anon, authenticated;
+
 create unique index profiles_x_username_uidx
   on public.profiles (lower(x_username))
   where x_username is not null;
