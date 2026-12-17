@@ -168,7 +168,6 @@ begin
     or new.account_age_days is distinct from old.account_age_days
     or new.posts_count is distinct from old.posts_count
     or new.ai_verification_notes is distinct from old.ai_verification_notes
-    or new.cherry_id is distinct from old.cherry_id
   then
     raise exception 'FORBIDDEN';
   end if;

@@ -53,7 +53,7 @@ Identity key: verified `cherry_id ?? sub`. Same person → same profile.
 ## SQL
 
 Run once: `sql/profiles_cherry_id.sql` (idempotent). Adds nullable unique `profiles.cherry_id`,
-blocks client updates via `profiles_block_sensitive_client_update` (includes `cherry_id`),
+installs `profiles_block_cherry_id_client_update` (FORBIDDEN on client `cherry_id` changes),
 and `REVOKE UPDATE (cherry_id)` from `anon`/`authenticated`. Only service_role may set it.
 
 ## CORS
