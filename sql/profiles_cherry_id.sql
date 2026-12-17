@@ -1,0 +1,6 @@
+-- Cherry mini-app identity deploy script.
+-- Canonical DDL + client-write lock lives in:
+--   supabase/migrations/20261217_profiles_cherry_id.sql
+--
+-- Paste/run that migration file in the Supabase SQL Editor (idempotent).
+-- Kept here so SQL_RUN_ORDER and deploy docs keep a stable path name.

@@ -118,6 +118,8 @@ const EnvSchema = z.object({
   EA_WEBHOOK_SECRET: z.string().optional(),
   /** SPL USDC destination for EA founder beta-reward top-ups (not subscription revenue). Required when EARLY_ADOPTERS_REWARDS_ENABLED=true. */
   EA_BETA_REWARDS_WALLET_ADDRESS: z.string().min(32).optional(),
+  /** Cherry mini-app id (portal listing). Required for POST /api/auth/cherry. */
+  CHERRY_APP_ID: z.string().uuid().optional(),
 });
 
 function parseCorsExtraOrigins(raw: string): string[] {
@@ -246,6 +248,7 @@ function loadConfig() {
     EA_BETA_REWARDS_WALLET_ADDRESS: data.EA_BETA_REWARDS_WALLET_ADDRESS?.trim()
       ? publicAddress(data.EA_BETA_REWARDS_WALLET_ADDRESS, "EA_BETA_REWARDS_WALLET_ADDRESS")
       : undefined,
+    CHERRY_APP_ID: data.CHERRY_APP_ID?.trim() || undefined,
     TELEGRAM_WEBHOOK_SECRET: data.TELEGRAM_WEBHOOK_SECRET?.trim() || undefined,
     TELEGRAM_BOT_USERNAME: data.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "") || undefined,
     TELEGRAM_CHANNEL_USERNAME: data.TELEGRAM_CHANNEL_USERNAME?.trim().replace(/^@/, "") || "RaidHive",
@@ -262,6 +265,11 @@ if (config.EARLY_ADOPTERS_REWARDS_ENABLED && !config.EA_BETA_REWARDS_WALLET_ADDR
 if (!config.EA_WEBHOOK_SECRET?.trim()) {
   console.warn(
     "[config] EA_WEBHOOK_SECRET is unset; POST /api/webhooks/early-adopters will reject all callers until set",
+  );
+}
+if (!config.CHERRY_APP_ID?.trim()) {
+  console.warn(
+    "[config] CHERRY_APP_ID is unset; POST /api/auth/cherry returns 503 until set on Render",
   );
 }
 
@@ -293,6 +301,17 @@ export type RaidAction = BountyCategory;
 export const supabase = createClient(config.SUPABASE_URL, config.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
+
+/**
+ * Fresh service-role client for one-shot auth flows (e.g. verifyOtp).
+ * Never reuse for app queries — verifyOtp would otherwise replace the
+ * shared client's in-memory session and break RLS/service-role access.
+ */
+export function createEphemeralSupabase() {
+  return createClient(config.SUPABASE_URL, config.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 
 export const solanaConnection = new Connection(
   `https://mainnet.helius-rpc.com/?api-key=${config.HELIUS_API_KEY}`,

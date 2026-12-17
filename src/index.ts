@@ -7,6 +7,7 @@ import { sanitizeClientRecovery } from "./lib/clientSafeErrors.js";
 import { allowedOriginsSet, CORS_ALLOWED_HEADERS } from "./corsPolicy.js";
 import { AD_VISIBLE_SLOT_COUNT, config, HttpError, REFERRAL_VEST_BONUS_USDC, supabase } from "./config.js";
 import accountRouter from "./routes/account.js";
+import authCherryRouter from "./routes/authCherry.js";
 import activityRouter from "./routes/activity.js";
 import leaderboardRouter from "./routes/leaderboard.js";
 import referralsRouter from "./routes/referrals.js";
@@ -83,6 +84,7 @@ app.get("/health", (_req, res) => {
 });
 
 app.use("/api", metaRouter);
+app.use("/api/auth", authCherryRouter);
 app.use("/api/home", homeRouter);
 app.use("/api/account", accountRouter);
 app.use("/api/activity", activityRouter);
