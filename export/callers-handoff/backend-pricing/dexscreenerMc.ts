@@ -7,14 +7,17 @@ export type DexScreenerMarket = {
   observedAtIso: string;
 };
 
-type DexPair = {
+export type DexPair = {
   chainId?: string;
   dexId?: string;
   pairAddress?: string;
-  baseToken?: { address?: string };
+  baseToken?: { address?: string; symbol?: string; name?: string };
+  priceUsd?: string;
   marketCap?: number;
   fdv?: number;
   liquidity?: { usd?: number };
+  /** ms since epoch */
+  pairCreatedAt?: number;
 };
 
 export async function dexScreenerHasPair(tokenCa: string): Promise<boolean> {
@@ -51,7 +54,7 @@ export function selectDexScreenerPair(tokenCa: string, pairs: DexPair[] | undefi
 }
 
 /**
- * Best-effort SPOT mcap when Birdeye has no snapshot (untracked rescue only).
+ * Best-effort SPOT mcap (untracked rescue fallback when the batch lookup failed).
  * This is today's value: callers must not store it as the call-time entry used in stats.
  */
 export async function fetchDexScreenerMarketCapUsd(
@@ -84,4 +87,62 @@ export async function fetchDexScreenerMarketCapUsd(
   } catch {
     return null;
   }
+}
+
+
+export type DexBatchOutcome = { status: "ok"; pair: DexPair | null } | { status: "transport_error" };
+
+/**
+ * no-birdeye: batch lookup (up to 30 mints per request) — GET /tokens/v1/solana/{mint,mint,...}.
+ * Returns the best pair per mint (same selection rule as selectDexScreenerPair: base = mint, has MC,
+ * highest liquidity). Free API, ~300 req/min; one request covers 30 tokens.
+ */
+export async function fetchDexScreenerPairsBatch(tokenCas: string[]): Promise<Map<string, DexBatchOutcome>> {
+  const out = new Map<string, DexBatchOutcome>();
+  const unique = [...new Set(tokenCas.map((c) => c.trim()).filter(Boolean))];
+  for (let i = 0; i < unique.length; i += 30) {
+    const chunk = unique.slice(i, i + 30);
+    const url = "https://api.dexscreener.com/tokens/v1/solana/" + chunk.map(encodeURIComponent).join(",");
+    let pairs: DexPair[] | null = null;
+    for (let attempt = 0; attempt < 3 && pairs === null; attempt += 1) {
+      try {
+        const response = await fetch(url, {
+          signal: AbortSignal.timeout(15_000),
+          headers: { Accept: "application/json" },
+        });
+        if (response.ok) {
+          const body = (await response.json()) as DexPair[] | { pairs?: DexPair[] | null } | null;
+          pairs = Array.isArray(body) ? body : (body?.pairs ?? []);
+        } else if (response.status === 429 || response.status >= 500) {
+          await new Promise((r) => setTimeout(r, 2_000 * (attempt + 1)));
+        } else {
+          break;
+        }
+      } catch {
+        await new Promise((r) => setTimeout(r, 1_000 * (attempt + 1)));
+      }
+    }
+    if (pairs === null) {
+      for (const ca of chunk) out.set(ca, { status: "transport_error" });
+      continue;
+    }
+    for (const ca of chunk) {
+      out.set(ca, { status: "ok", pair: selectDexScreenerPair(ca, pairs) });
+    }
+  }
+  return out;
+}
+
+export function dexPairMarketCapUsd(pair: DexPair): number | null {
+  return pairMarketCap(pair);
+}
+
+export function dexPairLiquidityUsd(pair: DexPair): number | null {
+  const liq = pairLiquidity(pair);
+  return liq > 0 ? liq : null;
+}
+
+export function dexPairPriceUsd(pair: DexPair): number | null {
+  const p = Number(pair.priceUsd);
+  return Number.isFinite(p) && p > 0 ? p : null;
 }

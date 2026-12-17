@@ -73,7 +73,7 @@ Cron: caller price tracking runs with maintenance (see `callerPriceCron`).
 3. Run that SQL **once** in Supabase SQL Editor (`CALLERS_SHOW_DEMO=false` on Render).
 4. Verify: `GET /api/callers/feed` (launch calls visible); leaderboard fills after measured calls + `sql/callers_industry_rules_v7.sql`.
 
-Rows use `is_demo = false`, `moderation_status = published`, `bond_status = returned` (no on-chain bond). Re-running SQL skips duplicate `post_url`. Render cron re-prices via Birdeye for `tracking` rows.
+Rows use `is_demo = false`, `moderation_status = published`, `bond_status = returned` (no on-chain bond). Re-running SQL skips duplicate `post_url`. Render background job re-prices (GeckoTerminal + DexScreener) for `tracking` rows.
 
 **Post-seed fix (once):** `sql/callers_launch_data_fixup.sql`, then after MC bugfix deploy: `sql/callers_launch_data_fixup_v2.sql` + reconcile.  
 **Stats fix (once):** `sql/callers_stats_refresh_v2.sql` (high-risk % on all published calls).  
@@ -81,8 +81,8 @@ Rows use `is_demo = false`, `moderation_status = published`, `bond_status = retu
 
 Public caller fields: `claimed`, `listingSource` (`tracked` | `claimed`), `profileLabel` (unclaimed copy), `avatarUrl` (stored or `unavatar.io/x/{handle}`). Unclaimed bios are not exposed.
 
-`GET /config` returns `marketRules` and `priceDataSource: "birdeye"` (including `minQualityCallsForRank`, default **5** measured calls before rank).
+`GET /config` returns `marketRules` and `priceDataSource: "geckoterminal"`, `priceTrackingRule: "geckoterminal_pool_mcap"` (including `minQualityCallsForRank`, default **5** measured calls before rank).
 
 Each call includes `winEligibleSince` (when peak first reached 2× entry) and `winAudit`: `{ requiredPeakMultiple, sustainMinutes, peakMultiple, peakMeetsThreshold, sustainedForWin, mcSeriesPublic: false, note }`. **V1 does not store minute-by-minute MC**; sustain is evaluated at reconcile/cron (see `winSustainMinutes`).
 
-MC and peaks use **Birdeye** token market cap + mcap OHLCV from `called_at`. Chart links in API responses may still use DexScreener URLs.
+MC and peaks use **GeckoTerminal** pool price candles x on-chain supply (Helius) from `called_at`; current MC from DexScreener (Jupiter backup). `priceTracking.selectionRule` is `geckoterminal_pool_mcap` on priced rows, `dexscreener_spot` / `jupiter_spot` on untracked rows with a verified spot MC (`birdeye_spot` only on old rows). Chart links in API responses may still use DexScreener URLs.

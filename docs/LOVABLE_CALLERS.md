@@ -61,7 +61,7 @@ Columns: Rank, Caller (avatar, handle, platform icon, verified badge), Alpha Sco
 
 **Avg Peak column:** if `stats.avgPeakMultiple === null`, show **—** (never `0.00x`, never fake `1.00x`). If number, format e.g. `2.4x`.
 
-**Footer micro-copy:** show `disclaimer` from config under the table (`priceDataSource: "birdeye"`). Add an info icon or “How we track” popover using `trackingNote` from the same config response. Do **not** say DexScreener in page hero — MC is Birdeye; chart link may still use `dexscreenerUrl`.
+**Footer micro-copy:** show `disclaimer` from config under the table (`priceDataSource: "geckoterminal"`). Add an info icon or “How we track” popover using `trackingNote` from the same config response. Do **not** say DexScreener in page hero — MC is Birdeye; chart link may still use `dexscreenerUrl`.
 
 ### Live feed
 

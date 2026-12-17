@@ -15,10 +15,10 @@
 
 ## Backend state (Dec 2025)
 
-- Launch list lives in Supabase `callers` + `caller_calls` — not replaced by Birdeye.
-- MC/win/rug: **Birdeye** (`BIRDEYE_API_KEY` on Render). Cron every 5m.
+- Launch list lives in Supabase `callers` + `caller_calls` — not replaced by the price pipeline.
+- MC/win/rug: GeckoTerminal + DexScreener + Jupiter + Helius (no Birdeye). Background refresh every 15 min.
 - UI must render **all** feed rows; when `priceUnavailable: true`, show symbol/post/CA but MC as "—" (do not hide row).
-- Leaderboard may return `measurementPending: true` until Birdeye prices calls (`qualifyingCalls` ≥ 5 per caller).
+- Leaderboard may return `measurementPending: true` until calls are priced (`qualifyingCalls` ≥ 5 per caller).
 - Deploy `main` ≥ commit `e9590c2` for feed visibility + unranked roster fallback.
 
 ## If “nothing shows” on Lovable
@@ -27,15 +27,13 @@
 2. Do not filter out `priceUnavailable` calls.
 3. Show unranked roster when `entries.length` > 0 and ranks are null (`measurementPending`).
 4. Supabase: run fixup + seed + v7 SQL if DB never seeded.
-5. Render: `BIRDEYE_API_KEY`, optional one-time `CALLER_REPAIR_POOL_MC=true` then remove.
+5. Render: `HELIUS_API_KEY`, optional one-time `CALLER_REPAIR_POOL_MC=true` then remove.
 
-## Birdeye pricing code (backend)
+## Pricing code (backend) — no Birdeye (Dec 2026)
 
-Folder **`backend-birdeye/`** — send the **whole folder**, not just three files.
+Folder **backend-pricing/**: send the **whole folder**. Birdeye was removed (it cost too much). Pricing now uses GeckoTerminal candles (free), DexScreener current MC (free), Jupiter price backup (free), and Helius supply (HELIUS_API_KEY).
 
-**Must include `callerCallTracking.ts`** — that is the 5‑minute cron/reconcile that writes `tracking_status` (`untracked` vs tracked) and updates MC in Supabase. Without it, `birdeye.ts` + `callerPriceTracker.ts` only fetch prices and never explain why the site shows `priceUnavailable`.
-
-Read **`backend-birdeye/PRICE_PIPELINE.md`** first.
+Read **backend-pricing/PRICE_PIPELINE.md** first. The old backend-birdeye/ copy is in the original upload zip only.
 
 ## Docs in repo
 

@@ -20,7 +20,7 @@ export function peakLooksFake(entryMc: number, peakMc: number): boolean {
   if (!(entryMc > 0) || !(peakMc > 0)) return false;
   const mult = peakMc / entryMc;
   if (mult > config.CALLER_MAX_PEAK_MULTIPLE) return true;
-  /** Birdeye token-level MC spikes with no real pool (e.g. LUCI ~11.6M → 269M) */
+  /** Token-level MC spikes with no real pool (e.g. LUCI ~11.6M → 269M, seen on Birdeye) */
   if (entryMc >= 1_000_000 && mult > 12) return true;
   if (entryMc >= 100_000 && mult > 40) return true;
   /** OHLCV wicks on micro-cap entries (e.g. 121× on ~$1.5k entry) */

@@ -9,7 +9,11 @@ import { currentUser, requireUser } from "../middleware/auth.js";
 import { attachOptionalUser } from "../middleware/optionalUser.js";
 import { config, HttpError, parseBody, supabase, throwDb } from "../config.js";
 import { MARKET_RULES } from "../lib/callerMarketRules.js";
-import { CALLER_PRICE_TRACKING_NOTE } from "../services/callerPriceTracker.js";
+import {
+  CALLER_PRICE_DATA_SOURCE,
+  CALLER_PRICE_TRACKING_NOTE,
+  CALLER_PRICE_TRACKING_RULE,
+} from "../services/callerPriceTracker.js";
 import { normalizeCallerHandle, ingestCallerCall } from "../services/callerIngest.js";
 import { resolveRhiveTierForWallet } from "../services/rhiveBalance.js";
 import { notifyCallerAdmin } from "../services/callerAdminNotify.js";
@@ -56,11 +60,11 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
     leaderboardPeriods: LEADERBOARD_PERIODS,
     defaultLeaderboardPeriod: DEFAULT_LEADERBOARD_PERIOD,
     disclaimer:
-      "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and token market cap via Birdeye.",
+      "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and token market cap from GeckoTerminal and DexScreener price data with on-chain supply.",
     trackingNote:
-      `${CALLER_PRICE_TRACKING_NOTE} Entry MC uses Birdeye mcap at post time; peak uses mcap OHLCV from call time forward.`,
-    priceTrackingRule: "birdeye_token_mcap",
-    priceDataSource: "birdeye",
+      `${CALLER_PRICE_TRACKING_NOTE} Entry MC uses the market cap at post time; peak uses price candles from call time forward.`,
+    priceTrackingRule: CALLER_PRICE_TRACKING_RULE,
+    priceDataSource: CALLER_PRICE_DATA_SOURCE,
   });
 });
 

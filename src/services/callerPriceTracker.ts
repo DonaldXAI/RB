@@ -1,52 +1,58 @@
 /**
- * Single MC tracker for all caller flows — Birdeye token mcap + mcap OHLCV.
+ * Single MC tracker for all caller flows (no-birdeye):
+ *   current MC + liquidity  -> DexScreener (Jupiter Price API backup), MC = price x Helius on-chain supply
+ *   call-time entry / peak  -> GeckoTerminal pool OHLCV x Helius supply
  */
 import { HttpError } from "../config.js";
-import { estimateMcBoundsFromBirdeye } from "./birdeyeCallMc.js";
+import { estimateMcBoundsFromChart } from "./chartCallMc.js";
 import {
-  type BirdeyeFetchOutcome,
-  type BirdeyeTokenSnapshot,
+  type CallerMarketFetchOutcome,
+  type CallerTokenSnapshot,
   evaluateCallerMarketQuality,
-  fetchBirdeyeToken,
-  fetchBirdeyeTokensBatchWithOutcomes,
-} from "./birdeye.js";
+  fetchCallerMarketBatchWithOutcomes,
+  fetchCallerMarketSnapshot,
+} from "./callerMarketData.js";
 import { isValidSolanaMint } from "../lib/solanaMint.js";
 import { peakLooksFake } from "../lib/callerUntracked.js";
 import { MARKET_RULES } from "../lib/callerMarketRules.js";
 
-export type CallerPriceSnapshot = BirdeyeTokenSnapshot & {
-  poolSelection: "birdeye_token_mcap";
+/** Value exposed as /api/callers/config priceTrackingRule and priceTracking.selectionRule on priced rows. */
+export const CALLER_PRICE_TRACKING_RULE = "geckoterminal_pool_mcap" as const;
+export const CALLER_PRICE_DATA_SOURCE = "geckoterminal" as const;
+
+export type CallerPriceSnapshot = CallerTokenSnapshot & {
+  poolSelection: typeof CALLER_PRICE_TRACKING_RULE;
 };
 
 export const CALLER_PRICE_TRACKING_NOTE =
-  "MC from Birdeye (token-level market cap and liquidity). Entry/peak from Birdeye mcap OHLCV at call time.";
+  "Current MC from DexScreener (Jupiter as backup) using on-chain supply. Entry/peak from GeckoTerminal pool price candles x on-chain supply at call time.";
 
 export async function fetchCallerTokenPrice(tokenCa: string): Promise<CallerPriceSnapshot> {
-  const snap = await fetchBirdeyeToken(tokenCa);
-  return { ...snap, poolSelection: "birdeye_token_mcap" };
+  const snap = await fetchCallerMarketSnapshot(tokenCa);
+  return { ...snap, poolSelection: CALLER_PRICE_TRACKING_RULE };
 }
 
 export async function fetchCallerPriceOutcomes(
   tokenCas: string[],
-): Promise<Map<string, BirdeyeFetchOutcome>> {
-  return fetchBirdeyeTokensBatchWithOutcomes(tokenCas);
+): Promise<Map<string, CallerMarketFetchOutcome>> {
+  return fetchCallerMarketBatchWithOutcomes(tokenCas);
 }
 
 export async function fetchCallerTokenPricesBatch(
   tokenCas: string[],
 ): Promise<Map<string, CallerPriceSnapshot>> {
-  const raw = await fetchBirdeyeTokensBatchWithOutcomes(tokenCas);
+  const raw = await fetchCallerMarketBatchWithOutcomes(tokenCas);
   const out = new Map<string, CallerPriceSnapshot>();
   for (const [ca, outcome] of raw) {
     if (outcome.status === "ok") {
-      out.set(ca, { ...outcome.snapshot, poolSelection: "birdeye_token_mcap" });
+      out.set(ca, { ...outcome.snapshot, poolSelection: CALLER_PRICE_TRACKING_RULE });
     }
   }
   return out;
 }
 
 export function dexscreenerChartUrl(tokenCa: string, _pairAddress: string | null): string {
-  return `https://dexscreener.com/solana/${tokenCa}`;
+  return "https://dexscreener.com/solana/" + tokenCa;
 }
 
 /** Initial MC for a new or approved call — same rules as reconcile. */
@@ -73,14 +79,14 @@ export async function resolveMcForNewCallerCall(input: {
   let sustained2xWin = false;
   let winEligibleSinceIso: string | null = null;
 
-  const bounds = await estimateMcBoundsFromBirdeye({
+  const bounds = await estimateMcBoundsFromChart({
     tokenCa,
     calledAt: input.calledAt,
     currentMc,
   });
   if (bounds.entryMc && bounds.entryMc > 0) entryMc = bounds.entryMc;
   peakMc = entryMc;
-  /** bounds.peakMc already passes peakLooksFake (birdeyeCallMc). */
+  /** bounds.peakMc already passes peakLooksFake (chartCallMc). */
   if (bounds.peakMc && bounds.peakMc > 0) peakMc = Math.max(peakMc, bounds.peakMc);
   sustained2xWin = bounds.sustained2xWin;
   winEligibleSinceIso = bounds.winEligibleSinceIso;

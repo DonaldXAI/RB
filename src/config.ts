@@ -66,8 +66,24 @@ const EnvSchema = z.object({
   /** Pools below this USD liquidity are ignored for MC (market boards often use ~$1k). */
   CALLER_MIN_POOL_LIQUIDITY_USD: z.coerce.number().nonnegative().default(1_000),
   CALLER_MIN_PAIR_AGE_MINUTES: z.coerce.number().int().nonnegative().default(60),
-  /** Birdeye Data Services — required for /callers MC, entry, and peak. */
-  BIRDEYE_API_KEY: z.string().min(10).optional(),
+  /**
+   * no-birdeye: caller pricing = GeckoTerminal pool OHLCV (entry / peak / chart, price x on-chain supply)
+   * + DexScreener (current MC, liquidity) + Helius RPC (supply, mint/freeze authority, uses HELIUS_API_KEY)
+   * + Jupiter Price API (current price backup). BIRDEYE_API_KEY is no longer read.
+   */
+  GECKOTERMINAL_BASE_URL: z.string().url().default("https://api.geckoterminal.com/api/v2"),
+  /** Minimum gap between GeckoTerminal requests (free public API is ~30 req/min; 2500 ms = 24/min). */
+  GECKOTERMINAL_MIN_INTERVAL_MS: z.coerce.number().int().min(200).default(2500),
+  /** Retries on HTTP 429 / 5xx / network errors (exponential backoff, honours Retry-After). */
+  GECKOTERMINAL_MAX_RETRIES: z.coerce.number().int().min(0).max(8).default(4),
+  /** Background caller price/peak refresh interval (minutes). Public page loads never call price APIs. */
+  CALLER_PRICE_REFRESH_MINUTES: z.coerce.number().int().min(5).max(120).default(15),
+  /** Candle-based peak refresh only for tracked, non-rug calls up to this age (days). */
+  CALLER_PEAK_REFRESH_MAX_AGE_DAYS: z.coerce.number().int().positive().default(14),
+  /** "false" disables candle-based peak refresh (peaks then only rise from trusted live MC, as before). */
+  CALLER_PEAK_REFRESH_FROM_CHART: z.string().optional(),
+  /** Soft time budget per refresh pass for chart (GeckoTerminal) work; remaining rows are picked up next pass. */
+  CALLER_CHART_PASS_BUDGET_SECONDS: z.coerce.number().int().min(30).default(600),
   /** Cap peak/entry multiple from chart backfill (blocks LAURA/BEAT-style spikes). */
   CALLER_MAX_PEAK_MULTIPLE: z.coerce.number().positive().default(150),
   CALLERS_SHOW_DEMO: z.string().optional(),
@@ -77,10 +93,10 @@ const EnvSchema = z.object({
   CALLER_WIN_PEAK_MULTIPLE: z.coerce.number().positive().default(2),
   /** Days to track peak MC before marking call completed. */
   CALLER_TRACKING_DAYS: z.coerce.number().int().positive().default(7),
-  /** Minimum minutes between Birdeye OHLCV re-chart attempts for a flat / unpriced call (x4 after tracking window). */
+  /** Minimum minutes between GeckoTerminal OHLCV re-chart attempts for a flat / unpriced call (x4 after tracking window). */
   CALLER_CHART_RETRY_COOLDOWN_MINUTES: z.coerce.number().int().positive().default(360),
   /**
-   * fixed9: when Birdeye OHLCV gives a call-time open that differs from the stored entry by more than this
+   * fixed9: when the chart (GeckoTerminal OHLCV x supply) gives a call-time open that differs from the stored entry by more than this
    * ratio (either direction), the chart entry replaces the stored entry even if the chart is flat.
    * Catches Dex-seeded entries such as PUMPC (stored 22,734 = frozen pump.fun bonding-curve MC).
    */
@@ -203,7 +219,8 @@ function loadConfig() {
     CALLER_MIN_LIQUIDITY_USD: data.CALLER_MIN_LIQUIDITY_USD,
     CALLER_MIN_POOL_LIQUIDITY_USD: data.CALLER_MIN_POOL_LIQUIDITY_USD,
     CALLER_MIN_PAIR_AGE_MINUTES: data.CALLER_MIN_PAIR_AGE_MINUTES,
-    BIRDEYE_API_KEY: data.BIRDEYE_API_KEY?.trim() || undefined,
+    GECKOTERMINAL_BASE_URL: data.GECKOTERMINAL_BASE_URL.replace(/\/+$/, ""),
+    CALLER_PEAK_REFRESH_FROM_CHART: data.CALLER_PEAK_REFRESH_FROM_CHART?.trim().toLowerCase() !== "false",
     CALLER_MAX_PEAK_MULTIPLE: data.CALLER_MAX_PEAK_MULTIPLE,
     CALLERS_SHOW_DEMO: data.CALLERS_SHOW_DEMO === "true",
     CALLER_WIN_SUSTAIN_MINUTES: data.CALLER_WIN_SUSTAIN_MINUTES,

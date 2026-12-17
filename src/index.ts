@@ -31,7 +31,7 @@ import earlyAdoptersRouter from "./routes/earlyAdopters.js";
 import webhooksEarlyAdoptersRouter from "./routes/webhooksEarlyAdopters.js";
 import webhooksTelegramRouter from "./routes/webhooksTelegram.js";
 import callersRouter from "./routes/callers.js";
-import { reconcileCallerCallPrices, updateTrackingCallerCalls } from "./services/callerCallTracking.js";
+import { maybeRunCallerPriceRefresh, runCallerRepairPass } from "./services/callerPriceCron.js";
 import { requireUser } from "./middleware/auth.js";
 import { adminLimiter, bountiesSubmitLimiter } from "./middleware/rateLimits.js";
 import { readEscrowUsdcBalance, readOwedObligationsUsdc } from "./services/escrow.js";
@@ -296,10 +296,7 @@ async function runMaintenance(): Promise<void> {
       );
     }
 
-    const callerPrices = await updateTrackingCallerCalls();
-    if (callerPrices.updated > 0) {
-      console.log(`[cron] caller call prices updated: ${callerPrices.updated}`);
-    }
+    /** Caller prices moved to their own schedule (callerPricePass below, CALLER_PRICE_REFRESH_MINUTES). */
   } catch (error) {
     console.error("[cron] maintenance failed", error);
   } finally {
@@ -309,6 +306,11 @@ async function runMaintenance(): Promise<void> {
 
 const maintenance = cron.schedule("*/5 * * * *", () => {
   void runMaintenance();
+});
+
+/** no-birdeye: caller price/peak refresh — checked every minute, runs every CALLER_PRICE_REFRESH_MINUTES (default 15). */
+const callerPricePass = cron.schedule("* * * * *", () => {
+  void maybeRunCallerPriceRefresh();
 });
 
 /** Sunday 21:00 UTC — weekly $RHIVE buyback & burn channel post (pending receipts). */
@@ -329,7 +331,7 @@ const server = app.listen(config.PORT, () => {
       "[callers] CALLER_REPAIR_POOL_MC=true — one-shot chart backfill only; remove env after repair completes",
     );
     console.log("[callers] CALLER_REPAIR_POOL_MC=true — starting repair reconcile in background");
-    void reconcileCallerCallPrices({ repairPoolMc: true, maxAgeDays })
+    void runCallerRepairPass(maxAgeDays)
       .then((result) => console.log("[callers] repair reconcile complete", JSON.stringify(result)))
       .catch((error) => console.error("[callers] repair reconcile failed", error));
   }
@@ -337,6 +339,7 @@ const server = app.listen(config.PORT, () => {
 
 function shutdown(): void {
   maintenance.stop();
+  callerPricePass.stop();
   weeklyBuybackBroadcast.stop();
   server.close(() => process.exit(0));
 }

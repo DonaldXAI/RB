@@ -14,9 +14,10 @@ import {
 } from "../lib/callerUntracked.js";
 import {
   callNeedsChartPeakBackfill,
-  estimateMcBoundsFromBirdeye,
-  type BirdeyeMcBounds,
-} from "./birdeyeCallMc.js";
+  chartPeakForPricedCall,
+  estimateMcBoundsFromChart,
+  type ChartMcBounds,
+} from "./chartCallMc.js";
 import { fetchDexScreenerMarketCapUsd } from "./dexscreenerMc.js";
 import { refreshAllCallerRanksDb, refreshCallerStatsDb } from "./callerAnalytics.js";
 
@@ -48,7 +49,15 @@ type CallRow = {
   spot_mc_pair_address?: string | null;
 };
 
-type SpotSource = "dexscreener" | "birdeye";
+/**
+ * Spot source written to caller_calls.spot_mc_source. "birdeye" is legacy (old rows, still readable);
+ * "jupiter" needs sql/callers_no_birdeye_spot_sources_v14.sql (check constraint) — without it the row is
+ * re-written with no spot (see SPOT_CONSTRAINT_FALLBACK below).
+ */
+type SpotSource = "dexscreener" | "jupiter";
+
+/** Calls whose candle-based peak was refreshed recently (in-memory; a restart just refreshes once more). */
+const lastPeakRefreshAt = new Map<string, number>();
 
 export { isPlaceholderEntryMc } from "../lib/callerMcMath.js";
 
@@ -110,7 +119,7 @@ function qualityFromCallTimeLiquidity(
 
 /**
  * Can this current MC be used as a peak floor / to raise peak?
- * No when it fails the fake-peak check vs entry (LUCI: entry ~11.6M, Birdeye token MC ~269.5M),
+ * No when it fails the fake-peak check vs entry (LUCI: entry ~11.6M, token-level MC ~269.5M),
  * or when it comes from a live snapshot with no real pool behind it (liquidity missing / under the
  * market-rules minimum) — token-level MC with no pool is not a tradable price.
  */
@@ -187,8 +196,8 @@ function chartAttemptCoolingDown(attemptedAt: string | null, now: Date, ageDays:
 }
 
 /**
- * Birdeye OHLCV is requested only when the row still needs it AND the last attempt is older than the
- * cooldown (flat calls are ~45% of priced calls; previously they hit Birdeye on every pass).
+ * GeckoTerminal OHLCV backfill is requested only when the row still needs it AND the last attempt is older
+ * than the cooldown (flat calls are ~45% of priced calls).
  * repairPoolMc (admin repair) always re-charts.
  */
 function shouldUseChartBackfill(input: {
@@ -207,7 +216,7 @@ function shouldUseChartBackfill(input: {
 }
 
 /**
- * fixed9: Birdeye OHLCV open at the post time IS the call-time entry. When it disagrees with the stored
+ * fixed9: the chart open at the post time (GeckoTerminal price x on-chain supply) IS the call-time entry. When it disagrees with the stored
  * entry by more than CALLER_CHART_ENTRY_MISMATCH_RATIO, the stored entry was not a call-time price
  * (e.g. PUMPC: 22,734 = DexScreener's frozen pump.fun bonding-curve MC, while the token traded at
  * ~160k–240k when the calls were posted). Only for calls ≤ 14 days old (5m candles); older calls use
@@ -252,10 +261,14 @@ export async function reconcileCallerCallPrices(options?: {
   fetchFailuresKept: number;
   /** Untracked rows where DexScreener spot MC was shown as current (entry left untouched). */
   dexSpotOnly: number;
-  /** fixed9: rows whose stored entry was replaced by the Birdeye call-time open (mismatch rule). */
+  /** fixed9: rows whose stored entry was replaced by the chart call-time open (mismatch rule). */
   entryRebased: number;
   /** fixed9: unpriced rows with no verified spot market: current cleared to 0, stale pair removed. */
   spotCleared: number;
+  /** no-birdeye: tracked rows whose peak was raised from GeckoTerminal candles this pass. */
+  chartPeakRefreshed: number;
+  /** no-birdeye: rows whose chart work was deferred to the next pass (time budget reached). */
+  chartDeferred: number;
 }> {
   const maxAgeDays = options?.maxAgeDays ?? 365;
   const repairPoolMc = options?.repairPoolMc === true;
@@ -289,6 +302,8 @@ export async function reconcileCallerCallPrices(options?: {
       dexSpotOnly: 0,
       entryRebased: 0,
       spotCleared: 0,
+      chartPeakRefreshed: 0,
+      chartDeferred: 0,
     };
   }
 
@@ -305,8 +320,14 @@ export async function reconcileCallerCallPrices(options?: {
   let dexSpotOnly = 0;
   let entryRebased = 0;
   let spotCleared = 0;
+  let chartPeakRefreshed = 0;
+  let chartDeferred = 0;
   const minSpotMc = Math.max(config.CALLER_SPOT_MC_MIN_USD, 3);
-  const chartBoundsCache = new Map<string, BirdeyeMcBounds>();
+  const chartBoundsCache = new Map<string, ChartMcBounds>();
+  const passStartedAt = Date.now();
+  const chartBudgetMs = config.CALLER_CHART_PASS_BUDGET_SECONDS * 1000;
+  const chartBudgetLeft = () => repairPoolMc || Date.now() - passStartedAt < chartBudgetMs;
+  const peakRefreshEveryMs = Math.max(5, config.CALLER_PRICE_REFRESH_MINUTES - 1) * 60_000;
 
   for (const row of list) {
     const ca = row.token_ca.trim();
@@ -359,7 +380,7 @@ export async function reconcileCallerCallPrices(options?: {
 
     const chartCurrentMc =
       currentMc > 0 ? currentMc : live?.marketCapUsd ?? 1;
-    const useChart = shouldUseChartBackfill({
+    const wantsChart = shouldUseChartBackfill({
       repairPoolMc,
       entryMc,
       peakMc,
@@ -369,14 +390,17 @@ export async function reconcileCallerCallPrices(options?: {
       now,
       ageDays,
     });
+    /** Over the pass budget: defer (chart_backfill_attempted_at untouched, so it is retried next pass). */
+    const useChart = wantsChart && chartBudgetLeft();
+    if (wantsChart && !useChart) chartDeferred += 1;
 
     if (useChart) {
       const boundsKey = `${ca}:${Math.floor(calledAt.getTime() / 1000)}`;
       /** Cache every result in-pass, flat/empty included (cross-pass cache = chart_backfill_attempted_at). */
-      let bounds: BirdeyeMcBounds | undefined =
+      let bounds: ChartMcBounds | undefined =
         repairPoolMc ? undefined : chartBoundsCache.get(boundsKey);
       if (!bounds) {
-        bounds = await estimateMcBoundsFromBirdeye({
+        bounds = await estimateMcBoundsFromChart({
           tokenCa: ca,
           calledAt,
           currentMc: chartCurrentMc,
@@ -436,6 +460,34 @@ export async function reconcileCallerCallPrices(options?: {
       ? currentMc
       : 0;
 
+    /**
+     * no-birdeye: background peak refresh from GeckoTerminal 5m candles (incremental, in-memory cache) for
+     * tracked calls: not placeholder, not untracked, not rugged, <= CALLER_PEAK_REFRESH_MAX_AGE_DAYS old,
+     * at most once per CALLER_PRICE_REFRESH_MINUTES. Peak only ever goes UP here, as a multiple of the chart's
+     * call-time open applied to the stored entry; same fake-peak guards; empty candles change nothing.
+     */
+    if (
+      !useChart &&
+      config.CALLER_PEAK_REFRESH_FROM_CHART &&
+      !isPlaceholderEntryMc(entryMc) &&
+      row.tracking_status !== "untracked" &&
+      row.is_rug !== true &&
+      ageDays <= config.CALLER_PEAK_REFRESH_MAX_AGE_DAYS &&
+      now.getTime() - (lastPeakRefreshAt.get(row.id) ?? 0) >= peakRefreshEveryMs
+    ) {
+      if (!chartBudgetLeft()) {
+        chartDeferred += 1;
+      } else {
+        const refreshed = await chartPeakForPricedCall({ tokenCa: ca, calledAt, storedEntryMc: entryMc });
+        if (refreshed?.attempted) lastPeakRefreshAt.set(row.id, now.getTime());
+        if (refreshed && refreshed.peakMc > peakMc && !peakLooksFake(entryMc, refreshed.peakMc)) {
+          peakMc = clampPeakToCap(entryMc, refreshed.peakMc);
+          chartPeakRefreshed += 1;
+          if (!priorWinEligible && refreshed.winEligibleSinceIso) chartWinSinceIso = refreshed.winEligibleSinceIso;
+        }
+      }
+    }
+
     if (!useChart && live && !isPlaceholderEntryMc(entryMc)) {
       /** Never establish a call-time entry from today's live MC (establishEntryFromLive=false). */
       const merged = mergeMcTracking({
@@ -461,13 +513,13 @@ export async function reconcileCallerCallPrices(options?: {
     }
 
     /**
-     * Untracked rescue (fixed9): a SPOT (today) MC is stored for an unpriced call only when it comes
-     * from a verified market for THIS mint — a Birdeye snapshot with real pool liquidity, else a
-     * DexScreener Solana pair where this mint is the base token. The source, time and pair are
+     * Untracked rescue (fixed9, no-birdeye sources): a SPOT (today) MC is stored for an unpriced call only
+     * when it comes from a verified market for THIS mint — a DexScreener Solana pair where this mint is the
+     * base token (any liquidity, as fixed9's Dex fallback), or a Jupiter price with liquidity >= $1k. The source, time and pair are
      * recorded (spot_mc_*), and the stored pair_address is overwritten, because legacy rows carried
      * pools of OTHER tokens (max/TRANSLAN → WONDER pool 46XS2F…, Pikku/BEAT → BEAT 3yEaii pool 12y22N…,
      * Vibed HNRQ/NOVA → HAMX pool H9kmtg…, Vibed 7E88 → another Vibed's pool 7QGTzq…).
-     * No verified market → current_mc = 0 and no pair, so a stale Birdeye value ($0.77) or the seed
+     * No verified market → current_mc = 0 and no pair, so a stale old value ($0.77) or the seed
      * placeholder ($1) is never shown as a spot MC. Never stored as the call-time entry.
      */
     const unpricedForSpot = entryLooksUnpriced(entryMc);
@@ -477,13 +529,19 @@ export async function reconcileCallerCallPrices(options?: {
       const liveSpotOk =
         live !== undefined &&
         live.marketCapUsd >= minSpotMc &&
-        live.liquidityUsd !== null &&
-        live.liquidityUsd >= MARKET_RULES.minLiquidityUsd;
+        (live.source === "dexscreener" ||
+          (live.liquidityUsd !== null && live.liquidityUsd >= MARKET_RULES.minLiquidityUsd));
       if (liveSpotOk) {
         currentMc = live!.marketCapUsd;
-        spotSource = "birdeye";
+        spotSource = live!.source;
         spotPairAddress = live!.pairAddress ?? null;
+        if (live!.source === "dexscreener") dexSpotOnly += 1;
+      } else if (outcome?.status !== "transport_error") {
+        /** The batch lookup already asked DexScreener + Jupiter: no verified market for this mint. */
+        currentMc = 0;
+        spotCleared += 1;
       } else {
+        /** Batch lookup failed (transport): one direct DexScreener retry before clearing. */
         const dexMc = await fetchDexScreenerMarketCapUsd(ca);
         if (dexMc && dexMc.marketCapUsd >= minSpotMc) {
           currentMc = dexMc.marketCapUsd;
@@ -497,9 +555,11 @@ export async function reconcileCallerCallPrices(options?: {
       }
     } else if (
       !live &&
+      outcome?.status === "transport_error" &&
       row.tracking_status === "untracked" &&
       entryMc < MIN_TRACKED_ENTRY_MC_USD
     ) {
+      /** no-birdeye: the batch already asked DexScreener; only retry it directly when that lookup failed. */
       /** Sub-minimum (not placeholder) untracked entry: keep fixed8 behaviour (Dex spot as current). */
       const dexMc = await fetchDexScreenerMarketCapUsd(ca);
       if (dexMc && dexMc.marketCapUsd >= minSpotMc) {
@@ -561,7 +621,7 @@ export async function reconcileCallerCallPrices(options?: {
       entry_mc: entryMc,
       peak_mc: peakMc,
       current_mc: currentMc,
-      /** Set whenever Birdeye OHLCV was requested; never cleared here (drives the retry cooldown). */
+      /** Set whenever GeckoTerminal OHLCV answered; never cleared here (drives the retry cooldown). */
       chart_backfill_attempted_at: chartAttemptedThisPass
         ? now.toISOString()
         : row.chart_backfill_attempted_at,
@@ -592,7 +652,19 @@ export async function reconcileCallerCallPrices(options?: {
       patchBody.spot_mc_pair_address = unpricedForSpot ? spotPairAddress : null;
     }
 
-    const patch = await supabase.from("caller_calls").update(patchBody).eq("id", row.id);
+    let patch = await supabase.from("caller_calls").update(patchBody).eq("id", row.id);
+    if (patch.error && patch.error.code === "23514" && patchBody.spot_mc_source === "jupiter") {
+      /**
+       * SPOT_CONSTRAINT_FALLBACK: v14 not run yet (check constraint only allows dexscreener|birdeye).
+       * Write the row without a spot MC rather than failing the whole update.
+       */
+      patchBody.spot_mc_source = null;
+      patchBody.spot_mc_at = null;
+      patchBody.spot_mc_pair_address = null;
+      patchBody.current_mc = 0;
+      patchBody.pair_address = null;
+      patch = await supabase.from("caller_calls").update(patchBody).eq("id", row.id);
+    }
     if (patch.error) {
       console.error("[callers] reconcile update failed", row.id, patch.error.message);
       errors += 1;
@@ -618,6 +690,8 @@ export async function reconcileCallerCallPrices(options?: {
     dexSpotOnly,
     entryRebased,
     spotCleared,
+    chartPeakRefreshed,
+    chartDeferred,
   };
 }
 

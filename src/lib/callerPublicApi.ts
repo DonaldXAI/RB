@@ -1,7 +1,11 @@
 import { config } from "../config.js";
 import { resolveCallerAvatarUrl } from "./callerAvatar.js";
 import { MIN_TRACKED_ENTRY_MC_USD, entryLooksUnpriced } from "./callerUntracked.js";
-import { CALLER_PRICE_TRACKING_NOTE, dexscreenerChartUrl } from "../services/callerPriceTracker.js";
+import {
+  CALLER_PRICE_TRACKING_NOTE,
+  CALLER_PRICE_TRACKING_RULE,
+  dexscreenerChartUrl,
+} from "../services/callerPriceTracker.js";
 
 export function includeDemoRows(): boolean {
   return config.CALLERS_SHOW_DEMO === true;
@@ -61,21 +65,28 @@ export function isPublicCallerCallRow(row: Record<string, unknown>): boolean {
 }
 
 const SPOT_NOTE_DEX =
-  "Current MC from DexScreener (spot only). Call-time entry is not verified — call stays untracked and excluded from stats until Birdeye OHLCV backfill.";
+  "Current MC from DexScreener (spot only). Call-time entry is not verified — call stays untracked and excluded from stats until a GeckoTerminal chart backfill.";
+const SPOT_NOTE_JUPITER =
+  "Current MC from Jupiter price x on-chain supply (spot only). Call-time entry is not verified — call stays untracked and excluded from stats until a GeckoTerminal chart backfill.";
+/** Legacy rows written by the Birdeye backend (spot_mc_source = birdeye); hidden anyway once older than CALLER_SPOT_MC_MAX_AGE_MINUTES. */
 const SPOT_NOTE_BIRDEYE =
-  "Current MC from Birdeye (spot only). Call-time entry is not verified — call stays untracked and excluded from stats until Birdeye OHLCV backfill.";
+  "Current MC from Birdeye (spot only, legacy). Call-time entry is not verified — call stays untracked and excluded from stats.";
+
+type SpotSourceLabel = "dexscreener" | "jupiter" | "birdeye";
+const SPOT_SOURCES: readonly string[] = ["dexscreener", "jupiter", "birdeye"];
 
 /**
  * fixed9: a spot MC on an unpriced (untracked) call is shown ONLY when the reconcile recorded where it
  * came from (spot_mc_source, sql v13), it is fresh, and it is not junk. Without that provenance the stored
- * current_mc may be a stale Birdeye value ($0.77) or the seed placeholder ($1) — never label it Dex spot.
+ * current_mc may be a stale old value ($0.77) or the seed placeholder ($1) — never label it Dex spot.
  */
 function verifiedSpot(row: Record<string, unknown>, storedCurrentMc: number): {
-  source: "dexscreener" | "birdeye";
+  source: SpotSourceLabel;
   pairAddress: string | null;
 } | null {
-  const source = row.spot_mc_source;
-  if (source !== "dexscreener" && source !== "birdeye") return null;
+  const raw = row.spot_mc_source;
+  if (typeof raw !== "string" || !SPOT_SOURCES.includes(raw)) return null;
+  const source = raw as SpotSourceLabel;
   const atRaw = row.spot_mc_at as string | null | undefined;
   const at = atRaw ? Date.parse(atRaw) : Number.NaN;
   if (!Number.isFinite(at)) return null;
@@ -166,17 +177,22 @@ export function mapCallRow(
       : {
           poolAddress: pairAddress,
           poolSide: priceUnavailable && !spot ? null : ("token" as const),
+          /** Same field; values: geckoterminal_pool_mcap (priced) | dexscreener_spot | jupiter_spot | birdeye_spot (legacy rows). */
           selectionRule: spot
             ? spot.source === "dexscreener"
               ? ("dexscreener_spot" as const)
-              : ("birdeye_spot" as const)
-            : ("birdeye_token_mcap" as const),
+              : spot.source === "jupiter"
+                ? ("jupiter_spot" as const)
+                : ("birdeye_spot" as const)
+            : CALLER_PRICE_TRACKING_RULE,
           note: spot
             ? spot.source === "dexscreener"
               ? SPOT_NOTE_DEX
-              : SPOT_NOTE_BIRDEYE
+              : spot.source === "jupiter"
+                ? SPOT_NOTE_JUPITER
+                : SPOT_NOTE_BIRDEYE
             : priceUnavailable
-              ? "Market cap is not verified yet — call is listed; Birdeye may be delayed or entry still needs backfill."
+              ? "Market cap is not verified yet — call is listed; chart data may be delayed or the entry still needs backfill."
               : CALLER_PRICE_TRACKING_NOTE,
           verified: !priceUnavailable,
         },
