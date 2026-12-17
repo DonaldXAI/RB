@@ -315,12 +315,24 @@ export async function findOrCreateCherryProfile(
 ): Promise<ProfileRow> {
   const { supabase } = deps;
   const claimWallet = walletFromVerifiedClaims(claims);
+  const stableId = (claims.cherry_id ?? "").trim() || null;
+  const sub = (claims.sub ?? "").trim() || null;
   const preferredKey = cherryIdentityKey(claims);
 
   const existing = await loadProfileByCherryId(supabase, preferredKey);
   if (existing) {
     if (existing.is_banned === true) throw new HttpError(403, "This profile is banned");
     return applyVerifiedWallet(supabase, existing, claimWallet);
+  }
+
+  // Ban check only: a legacy row may be keyed by sub. Never adopt/upgrade it
+  // (that would reopen wallet-based session takeover), but do not let a banned
+  // person mint a fresh profile by presenting a later cherry_id with the same sub.
+  if (stableId && sub && stableId !== sub) {
+    const legacy = await loadProfileByCherryId(supabase, sub);
+    if (legacy?.is_banned === true) {
+      throw new HttpError(403, "This profile is banned");
+    }
   }
 
   const authUser = await ensureAuthUser(supabase, preferredKey, claims.user?.display_name);

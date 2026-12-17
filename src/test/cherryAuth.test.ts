@@ -401,6 +401,46 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     assert.equal(counters.profileInserts, 1);
   });
 
+  it("blocks banned sub-keyed profiles even when a later cherry_id appears", async () => {
+    const victimId = randomUUID();
+    const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
+    const profiles = new Map<string, Record<string, unknown>>([
+      [
+        victimId,
+        {
+          id: victimId,
+          cherry_id: WALLET,
+          wallet_address: null,
+          x_username: null,
+          is_banned: true,
+        },
+      ],
+    ]);
+    const supabase = buildMockSupabase({
+      profileId: randomUUID(),
+      profiles,
+      authUsers: new Map(),
+      emailByUserId: new Map(),
+      counters,
+    });
+    const token = await signLaunchToken(keys.privateKey, {
+      cherry_id: "later-stable-id",
+      sub: WALLET,
+    });
+    await assert.rejects(
+      () =>
+        exchangeCherryLaunchToken(token, {
+          supabase: supabase as never,
+          appId: APP_ID,
+          verifyOptions: { jwks: keys.jwks },
+          createSessionClient: () => ephemeralSessionClient() as never,
+        }),
+      (err: unknown) => err instanceof HttpError && err.status === 403,
+    );
+    assert.equal(counters.createUserCalls, 0);
+    assert.equal(profiles.get(victimId)?.cherry_id, WALLET);
+  });
+
   it("does not mint another account when only a transferable wallet matches", async () => {
     // Covers both: wallet linked outside Cherry, and a legacy cherry_id=sub row.
     for (const victimCherryId of ["victim-stable-id", WALLET] as const) {
