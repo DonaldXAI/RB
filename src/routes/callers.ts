@@ -62,7 +62,7 @@ router.get("/config", publicCacheSeconds(120), (_req, res) => {
     disclaimer:
       "$RHIVE is utility for RaidHive Bounties and Caller Analytics — not financial advice. Rankings use tracked public posts and token market cap from GeckoTerminal and DexScreener price data with on-chain supply.",
     trackingNote:
-      `${CALLER_PRICE_TRACKING_NOTE} Entry MC uses the market cap at post time; peak uses price candles from call time forward.`,
+      `${CALLER_PRICE_TRACKING_NOTE} Entry MC uses the market cap at post time; peak uses price candles from call time forward. Market cap = price × total on-chain supply, so tokens with locked or vesting supply may show closer to FDV.`,
     priceTrackingRule: CALLER_PRICE_TRACKING_RULE,
     priceDataSource: CALLER_PRICE_DATA_SOURCE,
   });
