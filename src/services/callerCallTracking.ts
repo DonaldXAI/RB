@@ -20,6 +20,7 @@ import {
 } from "./chartCallMc.js";
 import { fetchDexScreenerMarketCapUsd } from "./dexscreenerMc.js";
 import { refreshAllCallerRanksDb, refreshCallerStatsDb } from "./callerAnalytics.js";
+import { isValidSolanaMint } from "../lib/solanaMint.js";
 
 type CallRow = {
   id: string;
@@ -307,7 +308,7 @@ export async function reconcileCallerCallPrices(options?: {
     };
   }
 
-  const uniqueCas = [...new Set(list.map((r) => r.token_ca.trim()))];
+  const uniqueCas = [...new Set(list.map((r) => r.token_ca.trim()).filter(isValidSolanaMint))];
   const outcomes = await fetchCallerPriceOutcomes(uniqueCas);
   const touchedCallers = new Set<string>();
   let updated = 0;

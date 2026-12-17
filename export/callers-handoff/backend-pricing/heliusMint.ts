@@ -64,20 +64,53 @@ export async function fetchMintInfos(mints: string[]): Promise<Map<string, MintI
   }
   for (let i = 0; i < todo.length; i += 100) {
     const chunk = todo.slice(i, i + 100);
-    try {
-      const accounts = await solanaConnection.getMultipleParsedAccounts(
-        chunk.map((m) => new PublicKey(m)),
-        { commitment: "confirmed" },
-      );
-      chunk.forEach((m, idx) => {
+    const rpcMints: string[] = [];
+    for (const m of chunk) {
+      try {
+        new PublicKey(m);
+        rpcMints.push(m);
+      } catch {
+        cache.set(m, { info: null, expiresAt: Date.now() + MISS_TTL_MS });
+        out.set(m, { status: "unavailable" });
+      }
+    }
+    if (!rpcMints.length) continue;
+
+    const applyAccounts = (mints: string[], accounts: Awaited<ReturnType<typeof solanaConnection.getMultipleParsedAccounts>>) => {
+      mints.forEach((m, idx) => {
         const acc = accounts.value[idx];
         const info = acc ? parseMint(m, acc.data as ParsedAccountData | Buffer, acc.owner.toBase58()) : null;
         cache.set(m, { info, expiresAt: Date.now() + (info ? OK_TTL_MS : MISS_TTL_MS) });
         out.set(m, info ? { status: "ok", info } : { status: "unavailable" });
       });
+    };
+
+    try {
+      const accounts = await solanaConnection.getMultipleParsedAccounts(
+        rpcMints.map((m) => new PublicKey(m)),
+        { commitment: "confirmed" },
+      );
+      applyAccounts(rpcMints, accounts);
     } catch (error) {
-      console.warn("[helius] getMultipleParsedAccounts failed", error instanceof Error ? error.message : error);
-      for (const m of chunk) out.set(m, { status: "transport_error" });
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn("[helius] getMultipleParsedAccounts batch failed", msg, "— retrying per mint");
+      for (const m of rpcMints) {
+        try {
+          const accounts = await solanaConnection.getMultipleParsedAccounts([new PublicKey(m)], {
+            commitment: "confirmed",
+          });
+          applyAccounts([m], accounts);
+        } catch (oneErr) {
+          const oneMsg = oneErr instanceof Error ? oneErr.message : String(oneErr);
+          if (oneMsg.includes("Invalid public key")) {
+            console.warn("[helius] invalid mint skipped", m.slice(0, 12) + "…");
+            cache.set(m, { info: null, expiresAt: Date.now() + MISS_TTL_MS });
+            out.set(m, { status: "unavailable" });
+          } else {
+            out.set(m, { status: "transport_error" });
+          }
+        }
+      }
     }
   }
   return out;
