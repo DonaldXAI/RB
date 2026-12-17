@@ -139,31 +139,6 @@ async function applyVerifiedWallet(
   return (updated.data as ProfileRow | null) ?? profile;
 }
 
-/** Upgrade a legacy sub-keyed row to the stable cherry_id once Cherry starts sending it. */
-async function upgradeCherryId(
-  supabase: SupabaseClient,
-  profile: ProfileRow,
-  stableCherryId: string,
-): Promise<ProfileRow> {
-  if (profile.cherry_id === stableCherryId) return profile;
-
-  const updated = await supabase
-    .from("profiles")
-    .update({ cherry_id: stableCherryId })
-    .eq("id", profile.id)
-    .eq("cherry_id", profile.cherry_id as string)
-    .select("id, cherry_id, wallet_address, x_username, is_banned")
-    .maybeSingle();
-  if (updated.error) {
-    const msg = updated.error.message.toLowerCase();
-    if (msg.includes("profiles_cherry_id") || msg.includes("duplicate")) {
-      throw new HttpError(409, "This Cherry identity is already linked to another RaidHive account");
-    }
-    throwDb(updated.error, "upgrade profile cherry_id");
-  }
-  return (updated.data as ProfileRow | null) ?? { ...profile, cherry_id: stableCherryId };
-}
-
 async function resolveAuthUserIdByEmail(supabase: SupabaseClient, email: string): Promise<string | null> {
   const link = await supabase.auth.admin.generateLink({ type: "magiclink", email });
   if (link.error) return null;
@@ -324,14 +299,15 @@ export async function issueSupabaseSession(
 }
 
 /**
- * Resolve profile by durable Cherry identity only.
+ * Resolve profile by durable Cherry identity only (`cherry_id ?? sub`).
  *
- * Never adopt a profile because `wallet_address` matches `sub` — wallets are
- * switchable and can be linked without proving Cherry ownership, so that path
- * would mint another account's session.
+ * Never adopt or rebind a profile because a transferable wallet matches:
+ * - not via `wallet_address = sub`
+ * - not via upgrading a legacy `cherry_id = sub` row when a later token
+ *   presents a different `cherry_id` with the same `sub`
  *
- * Legacy migration: first login may have stored `cherry_id = sub`; when a later
- * token includes a stable `cherry_id`, upgrade that row.
+ * JWT verification does not prove that `sub` belongs to the stable person id,
+ * so those joins would mint another account's session.
  */
 export async function findOrCreateCherryProfile(
   deps: Pick<CherryAuthDeps, "supabase">,
@@ -339,29 +315,16 @@ export async function findOrCreateCherryProfile(
 ): Promise<ProfileRow> {
   const { supabase } = deps;
   const claimWallet = walletFromVerifiedClaims(claims);
-  const stableId = (claims.cherry_id ?? "").trim() || null;
-  const sub = (claims.sub ?? "").trim() || null;
   const preferredKey = cherryIdentityKey(claims);
 
-  // 1) Exact match on preferred key (cherry_id ?? sub).
-  let profile = await loadProfileByCherryId(supabase, preferredKey);
-  if (profile) {
-    if (profile.is_banned === true) throw new HttpError(403, "This profile is banned");
-    return applyVerifiedWallet(supabase, profile, claimWallet);
-  }
-
-  // 2) Token now has cherry_id, but an earlier login stored cherry_id = sub.
-  if (stableId && sub && stableId !== sub) {
-    const legacy = await loadProfileByCherryId(supabase, sub);
-    if (legacy) {
-      if (legacy.is_banned === true) throw new HttpError(403, "This profile is banned");
-      profile = await upgradeCherryId(supabase, legacy, stableId);
-      return applyVerifiedWallet(supabase, profile, claimWallet);
-    }
+  const existing = await loadProfileByCherryId(supabase, preferredKey);
+  if (existing) {
+    if (existing.is_banned === true) throw new HttpError(403, "This profile is banned");
+    return applyVerifiedWallet(supabase, existing, claimWallet);
   }
 
   const authUser = await ensureAuthUser(supabase, preferredKey, claims.user?.display_name);
-  profile = await ensureProfileRow(supabase, authUser.id, preferredKey);
+  const profile = await ensureProfileRow(supabase, authUser.id, preferredKey);
   return applyVerifiedWallet(supabase, profile, claimWallet);
 }
 
@@ -390,7 +353,7 @@ export async function exchangeCherryLaunchToken(
   }
 
   const profile = await findOrCreateCherryProfile(deps, claims);
-  // Use the existing auth user's email (survives sub → cherry_id upgrades).
+  // Use the existing auth user's email (not a recomputed cherryAuthEmail).
   const email = await authEmailForProfile(deps.supabase, profile.id);
   const session = await issueSupabaseSession(
     deps.supabase,

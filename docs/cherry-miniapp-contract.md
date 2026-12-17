@@ -42,8 +42,10 @@ Launch tokens are never logged or stored. Exchange once at startup (tokens live 
 | `profileId` | `profiles.id` (same as `auth.users.id`) |
 | `xLinked` | `true` when `profiles.x_username` is set |
 
-Identity key: verified `cherry_id ?? sub` stored on `profiles.cherry_id`. Same person → same profile.
-Profiles are never resolved by matching `wallet_address` to `sub` (that would allow session takeover).
+Identity key: verified `cherry_id ?? sub` stored on `profiles.cherry_id`. Same person → same profile
+when Cherry consistently sends the same preferred key.
+Profiles are never resolved or rebound by matching a transferable wallet (`sub` / `wallet_address`)
+to another row — that would allow session takeover.
 
 ## Env
 

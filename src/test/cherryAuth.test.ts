@@ -455,27 +455,28 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     assert.equal(profiles.get(victimId)?.wallet_address, WALLET);
   });
 
-  it("upgrades legacy sub-keyed profile when cherry_id appears later", async () => {
-    const profileId = randomUUID();
-    const stableId = "stable-person-99";
+  it("does not rebind a sub-keyed profile when a different cherry_id shares sub", async () => {
+    const victimId = randomUUID();
+    const attackerProfileId = randomUUID();
     const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
+    // Victim first logged in with a sub-only token (cherry_id stored as wallet).
     const profiles = new Map<string, Record<string, unknown>>([
       [
-        profileId,
+        victimId,
         {
-          id: profileId,
+          id: victimId,
           cherry_id: WALLET,
           wallet_address: WALLET,
-          x_username: null,
+          x_username: "victim",
           is_banned: false,
         },
       ],
     ]);
-    const legacyEmail = cherryAuthEmail(WALLET);
-    const authUsers = new Map<string, string>([[legacyEmail, profileId]]);
-    const emailByUserId = new Map<string, string>([[profileId, legacyEmail]]);
+    const victimEmail = cherryAuthEmail(WALLET);
+    const authUsers = new Map<string, string>([[victimEmail, victimId]]);
+    const emailByUserId = new Map<string, string>([[victimId, victimEmail]]);
     const supabase = buildMockSupabase({
-      profileId,
+      profileId: attackerProfileId,
       profiles,
       authUsers,
       emailByUserId,
@@ -483,21 +484,28 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     });
 
     const token = await signLaunchToken(keys.privateKey, {
-      cherry_id: stableId,
+      cherry_id: "attacker-stable-id",
       sub: WALLET,
     });
 
-    const result = await exchangeCherryLaunchToken(token, {
-      supabase: supabase as never,
-      appId: APP_ID,
-      verifyOptions: { jwks: keys.jwks },
-      createSessionClient: () => ephemeralSessionClient() as never,
-    });
+    await assert.rejects(
+      () =>
+        exchangeCherryLaunchToken(token, {
+          supabase: supabase as never,
+          appId: APP_ID,
+          verifyOptions: { jwks: keys.jwks },
+          createSessionClient: () => ephemeralSessionClient() as never,
+        }),
+      (err: unknown) =>
+        err instanceof HttpError &&
+        err.status === 409 &&
+        /already linked/i.test(err.message),
+    );
 
-    assert.equal(result.profileId, profileId);
-    assert.equal(profiles.get(profileId)?.cherry_id, stableId);
-    assert.equal(counters.createUserCalls, 0);
-    assert.equal(counters.sharedVerifyOtpCalls, 0);
+    assert.equal(profiles.get(victimId)?.cherry_id, WALLET);
+    assert.equal(counters.createUserCalls, 1);
+    assert.ok(profiles.has(attackerProfileId));
+    assert.equal(profiles.get(attackerProfileId)?.cherry_id, "attacker-stable-id");
   });
 
   it("maps LaunchTokenError codes to HttpError status (JWKS → 503)", async () => {
