@@ -199,16 +199,15 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     assert.equal(cherryIdentityKey({ sub: WALLET }), WALLET);
   });
 
-  it("returns the exact Part B session shape; same person → same profile", async () => {
-    const profileId = randomUUID();
-    const cherryKey = "stable-person-42";
-    let createUserCalls = 0;
-    let profileInserts = 0;
-
-    const profiles = new Map<string, Record<string, unknown>>();
-    const authUsers = new Map<string, string>();
-
-    const supabase = {
+  function buildMockSupabase(opts: {
+    profileId: string;
+    profiles: Map<string, Record<string, unknown>>;
+    authUsers: Map<string, string>;
+    emailByUserId: Map<string, string>;
+    counters: { createUserCalls: number; profileInserts: number; sharedVerifyOtpCalls: number };
+  }) {
+    const { profileId, profiles, authUsers, emailByUserId, counters } = opts;
+    return {
       from(table: string) {
         assert.equal(table, "profiles");
         const state: {
@@ -219,7 +218,6 @@ describe("Cherry auth exchange (Part B response shape)", () => {
 
         const api = {
           select(_cols: string) {
-            // PostgREST: .insert().select() / .update().select() keep the write action.
             if (state.action !== "insert" && state.action !== "update") {
               state.action = "select";
             }
@@ -248,7 +246,7 @@ describe("Cherry auth exchange (Part B response shape)", () => {
           },
           async maybeSingle() {
             if (state.action === "insert") {
-              profileInserts += 1;
+              counters.profileInserts += 1;
               const id = String(state.payload?.id);
               const row: Record<string, unknown> = {
                 id,
@@ -265,12 +263,25 @@ describe("Cherry auth exchange (Part B response shape)", () => {
               const id = state.filters.id as string | undefined;
               const row = (id && profiles.get(id)) || null;
               if (!row) return { data: null, error: null };
+              if (
+                state.filters.cherry_id !== undefined &&
+                row.cherry_id !== state.filters.cherry_id
+              ) {
+                return { data: null, error: null };
+              }
               Object.assign(row, state.payload);
               return { data: row, error: null };
             }
             if (state.filters.cherry_id) {
               const row =
                 [...profiles.values()].find((p) => p.cherry_id === state.filters.cherry_id) ?? null;
+              return { data: row, error: null };
+            }
+            if (state.filters.wallet_address) {
+              const row =
+                [...profiles.values()].find(
+                  (p) => p.wallet_address === state.filters.wallet_address,
+                ) ?? null;
               return { data: row, error: null };
             }
             if (state.filters.id) {
@@ -284,8 +295,6 @@ describe("Cherry auth exchange (Part B response shape)", () => {
       auth: {
         admin: {
           async generateLink({ email }: { email: string }) {
-            const expected = cherryAuthEmail(cherryKey);
-            assert.equal(email, expected);
             const id = authUsers.get(email);
             if (!id) {
               return { data: { user: null, properties: null }, error: { message: "User not found" } };
@@ -299,11 +308,28 @@ describe("Cherry auth exchange (Part B response shape)", () => {
             };
           },
           async createUser(attrs: { email: string }) {
-            createUserCalls += 1;
+            counters.createUserCalls += 1;
             authUsers.set(attrs.email, profileId);
+            emailByUserId.set(profileId, attrs.email);
             return { data: { user: { id: profileId } }, error: null };
           },
+          async getUserById(id: string) {
+            const email = emailByUserId.get(id);
+            if (!email) return { data: { user: null }, error: { message: "not found" } };
+            return { data: { user: { id, email } }, error: null };
+          },
         },
+        async verifyOtp() {
+          counters.sharedVerifyOtpCalls += 1;
+          throw new Error("shared service client must not call verifyOtp");
+        },
+      },
+    };
+  }
+
+  function ephemeralSessionClient() {
+    return {
+      auth: {
         async verifyOtp() {
           return {
             data: {
@@ -319,6 +345,22 @@ describe("Cherry auth exchange (Part B response shape)", () => {
         },
       },
     };
+  }
+
+  it("returns the exact Part B session shape; same person → same profile", async () => {
+    const profileId = randomUUID();
+    const cherryKey = "stable-person-42";
+    const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
+    const profiles = new Map<string, Record<string, unknown>>();
+    const authUsers = new Map<string, string>();
+    const emailByUserId = new Map<string, string>();
+    const supabase = buildMockSupabase({
+      profileId,
+      profiles,
+      authUsers,
+      emailByUserId,
+      counters,
+    });
 
     const token = await signLaunchToken(keys.privateKey, {
       cherry_id: cherryKey,
@@ -330,6 +372,7 @@ describe("Cherry auth exchange (Part B response shape)", () => {
       supabase: supabase as never,
       appId: APP_ID,
       verifyOptions: { jwks: keys.jwks },
+      createSessionClient: () => ephemeralSessionClient() as never,
     });
 
     assert.deepEqual(Object.keys(first).sort(), ["ok", "profileId", "session", "xLinked"].sort());
@@ -344,16 +387,63 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     assert.equal(first.session.access_token, "access-aaa");
     assert.equal(first.session.refresh_token, "refresh-bbb");
     assert.equal(first.session.expires_at, 1_900_000_000);
+    assert.equal(counters.sharedVerifyOtpCalls, 0);
 
     const second = await exchangeCherryLaunchToken(token, {
       supabase: supabase as never,
       appId: APP_ID,
       verifyOptions: { jwks: keys.jwks },
+      createSessionClient: () => ephemeralSessionClient() as never,
     });
 
     assert.equal(second.profileId, first.profileId);
-    assert.equal(createUserCalls, 1);
-    assert.equal(profileInserts, 1);
+    assert.equal(counters.createUserCalls, 1);
+    assert.equal(counters.profileInserts, 1);
+  });
+
+  it("upgrades legacy sub-keyed profile when cherry_id appears later", async () => {
+    const profileId = randomUUID();
+    const stableId = "stable-person-99";
+    const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
+    const profiles = new Map<string, Record<string, unknown>>([
+      [
+        profileId,
+        {
+          id: profileId,
+          cherry_id: WALLET,
+          wallet_address: WALLET,
+          x_username: null,
+          is_banned: false,
+        },
+      ],
+    ]);
+    const legacyEmail = cherryAuthEmail(WALLET);
+    const authUsers = new Map<string, string>([[legacyEmail, profileId]]);
+    const emailByUserId = new Map<string, string>([[profileId, legacyEmail]]);
+    const supabase = buildMockSupabase({
+      profileId,
+      profiles,
+      authUsers,
+      emailByUserId,
+      counters,
+    });
+
+    const token = await signLaunchToken(keys.privateKey, {
+      cherry_id: stableId,
+      sub: WALLET,
+    });
+
+    const result = await exchangeCherryLaunchToken(token, {
+      supabase: supabase as never,
+      appId: APP_ID,
+      verifyOptions: { jwks: keys.jwks },
+      createSessionClient: () => ephemeralSessionClient() as never,
+    });
+
+    assert.equal(result.profileId, profileId);
+    assert.equal(profiles.get(profileId)?.cherry_id, stableId);
+    assert.equal(counters.createUserCalls, 0);
+    assert.equal(counters.sharedVerifyOtpCalls, 0);
   });
 
   it("maps LaunchTokenError codes to HttpError status (JWKS → 503)", async () => {

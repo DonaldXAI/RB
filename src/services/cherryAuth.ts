@@ -5,7 +5,7 @@ import {
   type VerifyLaunchTokenOptions,
 } from "@cherrydotfun/miniapp-sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { assertWalletAddress, HttpError, throwDb } from "../config.js";
+import { assertWalletAddress, createEphemeralSupabase, HttpError, throwDb } from "../config.js";
 
 /** Exact contract Part B (raidhive frontend) expects from POST /api/auth/cherry. */
 export type CherrySessionPayload = {
@@ -23,6 +23,12 @@ export type CherryAuthDeps = {
   supabase: SupabaseClient;
   appId: string;
   verifyOptions?: Omit<VerifyLaunchTokenOptions, "appId" | "expectedAppId">;
+  /**
+   * Factory for a throwaway client used only for verifyOtp.
+   * Defaults to createEphemeralSupabase so the shared service-role client
+   * never receives a user session in memory.
+   */
+  createSessionClient?: () => SupabaseClient;
 };
 
 type ProfileRow = {
@@ -39,6 +45,7 @@ export function cherryAuthEmail(cherryKey: string): string {
   return `cherry_${digest}@users.raidhive.internal`;
 }
 
+/** Preferred durable key: cherry_id when present, else identity wallet (sub). */
 export function cherryIdentityKey(claims: { cherry_id?: string; sub?: string }): string {
   const key = (claims.cherry_id ?? claims.sub ?? "").trim();
   if (!key) throw new HttpError(401, "TOKEN_INVALID");
@@ -73,6 +80,19 @@ async function loadProfileByCherryId(
     .eq("cherry_id", cherryKey)
     .maybeSingle();
   if (row.error) throwDb(row.error, "load profile by cherry_id");
+  return (row.data as ProfileRow | null) ?? null;
+}
+
+async function loadProfileByWallet(
+  supabase: SupabaseClient,
+  wallet: string,
+): Promise<ProfileRow | null> {
+  const row = await supabase
+    .from("profiles")
+    .select("id, cherry_id, wallet_address, x_username, is_banned")
+    .eq("wallet_address", wallet)
+    .maybeSingle();
+  if (row.error) throwDb(row.error, "load profile by wallet");
   return (row.data as ProfileRow | null) ?? null;
 }
 
@@ -130,6 +150,31 @@ async function applyVerifiedWallet(
     throwDb(updated.error, "link cherry wallet");
   }
   return (updated.data as ProfileRow | null) ?? profile;
+}
+
+/** Upgrade a legacy sub-keyed row to the stable cherry_id once Cherry starts sending it. */
+async function upgradeCherryId(
+  supabase: SupabaseClient,
+  profile: ProfileRow,
+  stableCherryId: string,
+): Promise<ProfileRow> {
+  if (profile.cherry_id === stableCherryId) return profile;
+
+  const updated = await supabase
+    .from("profiles")
+    .update({ cherry_id: stableCherryId })
+    .eq("id", profile.id)
+    .eq("cherry_id", profile.cherry_id as string)
+    .select("id, cherry_id, wallet_address, x_username, is_banned")
+    .maybeSingle();
+  if (updated.error) {
+    const msg = updated.error.message.toLowerCase();
+    if (msg.includes("profiles_cherry_id") || msg.includes("duplicate")) {
+      throw new HttpError(409, "This Cherry identity is already linked to another RaidHive account");
+    }
+    throwDb(updated.error, "upgrade profile cherry_id");
+  }
+  return (updated.data as ProfileRow | null) ?? { ...profile, cherry_id: stableCherryId };
 }
 
 async function resolveAuthUserIdByEmail(supabase: SupabaseClient, email: string): Promise<string | null> {
@@ -233,13 +278,24 @@ async function ensureProfileRow(
   return inserted.data as ProfileRow;
 }
 
+async function authEmailForProfile(supabase: SupabaseClient, profileId: string): Promise<string> {
+  const user = await supabase.auth.admin.getUserById(profileId);
+  if (user.error || !user.data.user?.email) {
+    console.error(`[cherry-auth] getUserById failed: ${user.error?.message ?? "no email"}`);
+    throw new HttpError(500, "Something went wrong");
+  }
+  return user.data.user.email;
+}
+
 /**
  * Issue a real Supabase session (access + refresh) for an existing auth user.
- * Uses admin magic-link hashed_token → verifyOtp (no browser, no X).
+ * Uses admin magic-link hashed_token → verifyOtp on a throwaway client
+ * (never the shared service-role client).
  */
 export async function issueSupabaseSession(
   supabase: SupabaseClient,
   email: string,
+  createSessionClient: () => SupabaseClient = createEphemeralSupabase,
 ): Promise<{ access_token: string; refresh_token: string; expires_at: number }> {
   const link = await supabase.auth.admin.generateLink({
     type: "magiclink",
@@ -256,7 +312,9 @@ export async function issueSupabaseSession(
     throw new HttpError(500, "Something went wrong");
   }
 
-  const verified = await supabase.auth.verifyOtp({
+  // Critical: do not call verifyOtp on the shared service-role client.
+  const mintClient = createSessionClient();
+  const verified = await mintClient.auth.verifyOtp({
     type: "email",
     token_hash: hashed,
   });
@@ -278,22 +336,78 @@ export async function issueSupabaseSession(
   };
 }
 
+/**
+ * Resolve profile by durable cherry_id, with migration from legacy sub-keyed rows
+ * and a wallet fallback so wallet switches under the same person stay linked.
+ */
 export async function findOrCreateCherryProfile(
   deps: Pick<CherryAuthDeps, "supabase">,
-  cherryKey: string,
-  claims: { payment_wallet?: string; sub?: string; user?: { display_name?: string } },
+  claims: { cherry_id?: string; payment_wallet?: string; sub?: string; user?: { display_name?: string } },
 ): Promise<ProfileRow> {
   const { supabase } = deps;
   const claimWallet = walletFromVerifiedClaims(claims);
+  const stableId = (claims.cherry_id ?? "").trim() || null;
+  const sub = (claims.sub ?? "").trim() || null;
+  const preferredKey = cherryIdentityKey(claims);
 
-  const byCherry = await loadProfileByCherryId(supabase, cherryKey);
-  if (byCherry) {
-    if (byCherry.is_banned === true) throw new HttpError(403, "This profile is banned");
-    return applyVerifiedWallet(supabase, byCherry, claimWallet);
+  // 1) Exact match on preferred key (cherry_id ?? sub).
+  let profile = await loadProfileByCherryId(supabase, preferredKey);
+  if (profile) {
+    if (profile.is_banned === true) throw new HttpError(403, "This profile is banned");
+    return applyVerifiedWallet(supabase, profile, claimWallet);
   }
 
-  const authUser = await ensureAuthUser(supabase, cherryKey, claims.user?.display_name);
-  const profile = await ensureProfileRow(supabase, authUser.id, cherryKey);
+  // 2) Token now has cherry_id, but an earlier login stored cherry_id = sub.
+  if (stableId && sub && stableId !== sub) {
+    const legacy = await loadProfileByCherryId(supabase, sub);
+    if (legacy) {
+      if (legacy.is_banned === true) throw new HttpError(403, "This profile is banned");
+      profile = await upgradeCherryId(supabase, legacy, stableId);
+      return applyVerifiedWallet(supabase, profile, claimWallet);
+    }
+  }
+
+  // 3) Same person, wallet already linked (e.g. token only has sub after upgrade).
+  if (sub) {
+    const byWallet = await loadProfileByWallet(supabase, sub);
+    if (byWallet) {
+      if (byWallet.is_banned === true) throw new HttpError(403, "This profile is banned");
+      if (
+        stableId &&
+        byWallet.cherry_id &&
+        byWallet.cherry_id !== stableId &&
+        byWallet.cherry_id !== sub
+      ) {
+        throw new HttpError(409, "This Solana wallet is already linked to another RaidHive account.");
+      }
+      if (stableId && byWallet.cherry_id === sub) {
+        profile = await upgradeCherryId(supabase, byWallet, stableId);
+        return applyVerifiedWallet(supabase, profile, claimWallet);
+      }
+      if (stableId && !byWallet.cherry_id) {
+        const patched = await supabase
+          .from("profiles")
+          .update({ cherry_id: stableId })
+          .eq("id", byWallet.id)
+          .is("cherry_id", null)
+          .select("id, cherry_id, wallet_address, x_username, is_banned")
+          .maybeSingle();
+        if (patched.error) {
+          const msg = patched.error.message.toLowerCase();
+          if (msg.includes("profiles_cherry_id") || msg.includes("duplicate")) {
+            throw new HttpError(409, "This Cherry identity is already linked to another RaidHive account");
+          }
+          throwDb(patched.error, "set cherry_id from wallet match");
+        }
+        profile = (patched.data as ProfileRow | null) ?? { ...byWallet, cherry_id: stableId };
+        return applyVerifiedWallet(supabase, profile, claimWallet);
+      }
+      return applyVerifiedWallet(supabase, byWallet, claimWallet);
+    }
+  }
+
+  const authUser = await ensureAuthUser(supabase, preferredKey, claims.user?.display_name);
+  profile = await ensureProfileRow(supabase, authUser.id, preferredKey);
   return applyVerifiedWallet(supabase, profile, claimWallet);
 }
 
@@ -321,10 +435,14 @@ export async function exchangeCherryLaunchToken(
     throw new HttpError(401, "INVALID_TOKEN", { code: "INVALID_TOKEN" });
   }
 
-  const cherryKey = cherryIdentityKey(claims);
-  const profile = await findOrCreateCherryProfile(deps, cherryKey, claims);
-  const email = cherryAuthEmail(cherryKey);
-  const session = await issueSupabaseSession(deps.supabase, email);
+  const profile = await findOrCreateCherryProfile(deps, claims);
+  // Use the existing auth user's email (survives sub → cherry_id upgrades).
+  const email = await authEmailForProfile(deps.supabase, profile.id);
+  const session = await issueSupabaseSession(
+    deps.supabase,
+    email,
+    deps.createSessionClient ?? createEphemeralSupabase,
+  );
 
   return {
     ok: true,

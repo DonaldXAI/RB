@@ -302,6 +302,17 @@ export const supabase = createClient(config.SUPABASE_URL, config.SUPABASE_SERVIC
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
+/**
+ * Fresh service-role client for one-shot auth flows (e.g. verifyOtp).
+ * Never reuse for app queries — verifyOtp would otherwise replace the
+ * shared client's in-memory session and break RLS/service-role access.
+ */
+export function createEphemeralSupabase() {
+  return createClient(config.SUPABASE_URL, config.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
 export const solanaConnection = new Connection(
   `https://mainnet.helius-rpc.com/?api-key=${config.HELIUS_API_KEY}`,
   "confirmed",
