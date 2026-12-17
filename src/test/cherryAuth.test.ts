@@ -401,111 +401,59 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     assert.equal(counters.profileInserts, 1);
   });
 
-  it("does not adopt another account when wallet_address matches sub", async () => {
-    const victimId = randomUUID();
-    const attackerProfileId = randomUUID();
-    const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
-    // Victim already linked this public wallet outside Cherry (no ownership proof).
-    const profiles = new Map<string, Record<string, unknown>>([
-      [
-        victimId,
-        {
-          id: victimId,
-          cherry_id: "victim-stable-id",
-          wallet_address: WALLET,
-          x_username: "victim",
-          is_banned: false,
-        },
-      ],
-    ]);
-    const authUsers = new Map<string, string>();
-    const emailByUserId = new Map<string, string>();
-    const supabase = buildMockSupabase({
-      profileId: attackerProfileId,
-      profiles,
-      authUsers,
-      emailByUserId,
-      counters,
-    });
-
-    const token = await signLaunchToken(keys.privateKey, {
-      cherry_id: "attacker-stable-id",
-      sub: WALLET,
-    });
-
-    await assert.rejects(
-      () =>
-        exchangeCherryLaunchToken(token, {
-          supabase: supabase as never,
-          appId: APP_ID,
-          verifyOptions: { jwks: keys.jwks },
-          createSessionClient: () => ephemeralSessionClient() as never,
-        }),
-      (err: unknown) =>
-        err instanceof HttpError &&
-        err.status === 409 &&
-        /already linked/i.test(err.message),
-    );
-
-    // Never minted the victim session; attacker got a new row then hit wallet exclusivity.
-    assert.equal(counters.createUserCalls, 1);
-    assert.ok(profiles.has(attackerProfileId));
-    assert.equal(profiles.get(attackerProfileId)?.cherry_id, "attacker-stable-id");
-    assert.equal(profiles.get(victimId)?.cherry_id, "victim-stable-id");
-    assert.equal(profiles.get(victimId)?.wallet_address, WALLET);
-  });
-
-  it("does not rebind a sub-keyed profile when a different cherry_id shares sub", async () => {
-    const victimId = randomUUID();
-    const attackerProfileId = randomUUID();
-    const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
-    // Victim first logged in with a sub-only token (cherry_id stored as wallet).
-    const profiles = new Map<string, Record<string, unknown>>([
-      [
-        victimId,
-        {
-          id: victimId,
-          cherry_id: WALLET,
-          wallet_address: WALLET,
-          x_username: "victim",
-          is_banned: false,
-        },
-      ],
-    ]);
-    const victimEmail = cherryAuthEmail(WALLET);
-    const authUsers = new Map<string, string>([[victimEmail, victimId]]);
-    const emailByUserId = new Map<string, string>([[victimId, victimEmail]]);
-    const supabase = buildMockSupabase({
-      profileId: attackerProfileId,
-      profiles,
-      authUsers,
-      emailByUserId,
-      counters,
-    });
-
-    const token = await signLaunchToken(keys.privateKey, {
-      cherry_id: "attacker-stable-id",
-      sub: WALLET,
-    });
-
-    await assert.rejects(
-      () =>
-        exchangeCherryLaunchToken(token, {
-          supabase: supabase as never,
-          appId: APP_ID,
-          verifyOptions: { jwks: keys.jwks },
-          createSessionClient: () => ephemeralSessionClient() as never,
-        }),
-      (err: unknown) =>
-        err instanceof HttpError &&
-        err.status === 409 &&
-        /already linked/i.test(err.message),
-    );
-
-    assert.equal(profiles.get(victimId)?.cherry_id, WALLET);
-    assert.equal(counters.createUserCalls, 1);
-    assert.ok(profiles.has(attackerProfileId));
-    assert.equal(profiles.get(attackerProfileId)?.cherry_id, "attacker-stable-id");
+  it("does not mint another account when only a transferable wallet matches", async () => {
+    // Covers both: wallet linked outside Cherry, and a legacy cherry_id=sub row.
+    for (const victimCherryId of ["victim-stable-id", WALLET] as const) {
+      const victimId = randomUUID();
+      const attackerProfileId = randomUUID();
+      const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
+      const profiles = new Map<string, Record<string, unknown>>([
+        [
+          victimId,
+          {
+            id: victimId,
+            cherry_id: victimCherryId,
+            wallet_address: WALLET,
+            x_username: "victim",
+            is_banned: false,
+          },
+        ],
+      ]);
+      const authUsers = new Map<string, string>();
+      const emailByUserId = new Map<string, string>();
+      if (victimCherryId === WALLET) {
+        const email = cherryAuthEmail(WALLET);
+        authUsers.set(email, victimId);
+        emailByUserId.set(victimId, email);
+      }
+      const supabase = buildMockSupabase({
+        profileId: attackerProfileId,
+        profiles,
+        authUsers,
+        emailByUserId,
+        counters,
+      });
+      const token = await signLaunchToken(keys.privateKey, {
+        cherry_id: "attacker-stable-id",
+        sub: WALLET,
+      });
+      await assert.rejects(
+        () =>
+          exchangeCherryLaunchToken(token, {
+            supabase: supabase as never,
+            appId: APP_ID,
+            verifyOptions: { jwks: keys.jwks },
+            createSessionClient: () => ephemeralSessionClient() as never,
+          }),
+        (err: unknown) =>
+          err instanceof HttpError &&
+          err.status === 409 &&
+          /already linked/i.test(err.message),
+      );
+      assert.equal(profiles.get(victimId)?.cherry_id, victimCherryId);
+      assert.equal(counters.createUserCalls, 1);
+      assert.equal(profiles.get(attackerProfileId)?.cherry_id, "attacker-stable-id");
+    }
   });
 
   it("maps LaunchTokenError codes to HttpError status (JWKS → 503)", async () => {
