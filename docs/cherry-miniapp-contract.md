@@ -55,7 +55,8 @@ to another row — that would allow session takeover.
 
 ## SQL
 
-Run once: `sql/profiles_cherry_id.sql` (idempotent). Adds nullable unique `profiles.cherry_id`,
+Run once: `supabase/migrations/20261217_profiles_cherry_id.sql` (idempotent; also pointed
+from `sql/profiles_cherry_id.sql`). Adds nullable unique `profiles.cherry_id`,
 installs `profiles_block_cherry_id_client_update` (FORBIDDEN on client `cherry_id` changes),
 and `REVOKE UPDATE (cherry_id)` from `anon`/`authenticated`. Only service_role may set it.
 
