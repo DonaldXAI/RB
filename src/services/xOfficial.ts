@@ -257,6 +257,17 @@ export async function fetchTweetTextOfficial(statusUrl: string): Promise<string 
   }
 }
 
+/** Official tweet author id. Returns null when the post cannot be bound to a numeric X user. */
+export async function fetchTweetAuthorIdOfficial(statusUrl: string): Promise<string | null> {
+  const match = statusUrl.match(/status\/(\d+)/i);
+  if (!match) return null;
+  const apiUrl = new URL(`${X_API}/tweets/${match[1]}`);
+  apiUrl.searchParams.set("tweet.fields", "author_id");
+  const body = await xApiGet<{ data?: { author_id?: string } }>(apiUrl.toString());
+  const authorId = body.data?.author_id?.trim();
+  return authorId ? authorId : null;
+}
+
 export async function voluntaryXPostProof(
   statusUrl: string,
   creatorUsername: string,

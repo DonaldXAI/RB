@@ -19,6 +19,8 @@ process.env.ESCROW_WALLET_ADDRESS ??= "11111111111111111111111111111111";
 const {
   assertUniqueXUserIdForCherry,
   bioContainsCode,
+  cherryPostAuthorMatches,
+  clearCherryWalletOnlyEligibilityNotes,
   CHERRY_X_REQUIREMENTS,
   cherryXReviewPublic,
   generateBioCode,
@@ -152,6 +154,26 @@ describe("Cherry bio-code X verification & main-site parity", () => {
     assert.equal(approved.xUserId, "1234567890");
     assert.equal(approved.bioCode, null);
     assert.equal(approved.followers, 420);
+  });
+
+  it("binds a proof post to the claimed numeric X user id", () => {
+    assert.equal(cherryPostAuthorMatches("123", "123"), true);
+    assert.equal(cherryPostAuthorMatches("999", "123"), false);
+    assert.equal(cherryPostAuthorMatches(null, "123"), false);
+    assert.equal(cherryPostAuthorMatches("", "123"), false);
+  });
+
+  it("clears wallet-only eligibility markers when an X link is unlocked", () => {
+    const cleared = clearCherryWalletOnlyEligibilityNotes({
+      eligibilityStatus: "pending_wallet",
+      xEligibilityPassedAt: "2026-12-18T12:00:00Z",
+      walletCompletedAt: "2026-12-18T12:01:00Z",
+      eligibilityChecklist: [],
+    });
+    assert.equal(cleared["eligibilityStatus"], "failed");
+    assert.equal(cleared["xEligibilityPassedAt"], undefined);
+    assert.equal(cleared["walletCompletedAt"], undefined);
+    assert.deepEqual(cleared["eligibilityChecklist"], []);
   });
 
   it("refuses duplicate numeric X user ID across Cherry accounts and existing main-site accounts (no auto-merge)", async () => {

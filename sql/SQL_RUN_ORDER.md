@@ -63,7 +63,7 @@ Run **once**, in order (skip any you know you already applied):
 | 7c | `sql/telegram_support_bot.sql` — support tickets + bot session state |
 | 7d | **`sql/callers_v1_hardening.sql`** — verified caller leaderboard + `used_transactions.purpose` includes `caller_bond` (replaces draft `callers_leaderboard.sql`) |
 | 7e | **`supabase/migrations/20261217_profiles_cherry_id.sql`** (see also `sql/profiles_cherry_id.sql` pointer) — nullable unique `profiles.cherry_id` for Cherry auth; locks column to service_role (trigger + REVOKE UPDATE) |
-| 7f | **`sql/SUPABASE_PASTE_cherry_bio_code.sql`** — cumulative Cherry bio-code / eligibility schema (idempotent). Includes `cherry_eligibility`, `cherry_x_profile_reviews`, and related submission columns. Equivalent stepwise files: `supabase/migrations/20261218_cherry_*.sql`. Run this once on the live Supabase project after 7e. |
+| 7f | **`supabase/migrations/20261218_cherry_bio_code.sql`** — cumulative Cherry bio-code / eligibility schema (idempotent). Includes `cherry_eligibility`, `cherry_x_profile_reviews`, and related submission columns. `sql/SUPABASE_PASTE_cherry_bio_code.sql` points at this file. Run the migration once on the live Supabase project after 7e. |
 
 ### Callers launch data (run in order; **v7 last**)
 

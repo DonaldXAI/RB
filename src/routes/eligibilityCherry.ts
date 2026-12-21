@@ -20,7 +20,9 @@ import {
   bioContainsCode,
   CHERRY_X_REJECT_REASONS,
   CHERRY_X_REQUIREMENTS,
+  cherryPostAuthorMatches,
   cherryXReviewPublic,
+  cherryXStatus,
   isBioCodeExpired,
   loadCherryXReview,
   parseXProfileLink,
@@ -29,7 +31,7 @@ import {
 } from "../services/cherryXProfile.js";
 import { completeEligibilityAfterWallet, walletValid } from "../services/eligibilityWalletComplete.js";
 import { rhiveBalanceForEligibilityRecheck } from "../services/eligibilityXRecheck.js";
-import { getUserProfile, voluntaryXPostProof } from "../services/twitter.js";
+import { fetchTweetAuthorIdOfficial, getUserProfile, voluntaryXPostProof } from "../services/twitter.js";
 import { evaluateMainSiteXEligibility } from "../services/xEligibilityEvaluator.js";
 
 /**
@@ -196,6 +198,10 @@ router.post("/complete-wallet", async (req, res, next) => {
     const user = currentUser(req);
     parseBody(z.object({}).strict(), req.body ?? {});
     await loadCherryProfile(user.id);
+    const reviewBeforeWallet = await loadCherryXReview(supabase, user.id);
+    if (cherryXStatus(reviewBeforeWallet) !== "approved" || !reviewBeforeWallet?.bio_verified_at) {
+      throw new HttpError(409, "Prove ownership of your X profile with the bio code before finishing the wallet step.");
+    }
     const result = await completeEligibilityAfterWallet(user.id);
     const profileBadges = buildProfileBadges(
       result.profile.x_badge_type as string | null,
@@ -291,6 +297,11 @@ async function handleVerify(req: Parameters<Parameters<typeof router.post>[1]>[0
       if (!codeFound && body.postUrl) {
         try {
           const proof = await voluntaryXPostProof(body.postUrl, xProfile.username);
+          // Bind the post to the pasted profile's numeric X user id. Display name is not enough.
+          const authorId = await fetchTweetAuthorIdOfficial(proof.url);
+          if (!cherryPostAuthorMatches(authorId, xProfile.id)) {
+            throw new HttpError(400, "The X post must be published by the X account in your profile link.");
+          }
           codeFound = bioContainsCode(proof.textForGrading, review.bio_code);
         } catch (err) {
           if (err instanceof HttpError) throw err;

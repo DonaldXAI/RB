@@ -59,9 +59,10 @@ to another row — that would allow session takeover.
 from `sql/profiles_cherry_id.sql`). Adds nullable unique `profiles.cherry_id`,
 installs `profiles_block_cherry_id_client_update` (FORBIDDEN on client `cherry_id` changes),
 and `REVOKE UPDATE (cherry_id)` from `anon`/`authenticated`. Only service_role may set it.
-2. Then run once: `sql/SUPABASE_PASTE_cherry_bio_code.sql` (idempotent). Creates
-`cherry_eligibility` and `cherry_x_profile_reviews` and the related submission columns
-needed by `/api/eligibility/cherry*`. Do not run the zip Neon script.
+2. Then run once: `supabase/migrations/20261218_cherry_bio_code.sql` (idempotent; also pointed
+from `sql/SUPABASE_PASTE_cherry_bio_code.sql`). Creates `cherry_eligibility` and
+`cherry_x_profile_reviews` and the related submission columns needed by `/api/eligibility/cherry*`.
+Do not run the zip Neon script.
 
 ## CORS
 

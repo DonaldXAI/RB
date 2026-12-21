@@ -186,6 +186,22 @@ export function cherryXStatus(row: CherryXReviewRow | null): CherryXStatus {
   return row ? row.status : "none";
 }
 
+/** Post-URL ownership is proven only when the official tweet author id equals the claimed X user id. */
+export function cherryPostAuthorMatches(authorId: string | null | undefined, claimedUserId: string): boolean {
+  const author = authorId?.trim() ?? "";
+  const claimed = claimedUserId.trim();
+  return author.length > 0 && claimed.length > 0 && author === claimed;
+}
+
+/** Drop wallet-only completion markers so an X unlock cannot restore Verified without a new X proof. */
+export function clearCherryWalletOnlyEligibilityNotes(notes: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...notes };
+  delete next["xEligibilityPassedAt"];
+  delete next["walletCompletedAt"];
+  next["eligibilityStatus"] = "failed";
+  return next;
+}
+
 export type CherryXReviewPublic = {
   status: CherryXStatus;
   handle: string | null;
@@ -615,13 +631,23 @@ export async function cherryCallerIdentity(
 export async function adminUnlockCherryXLink(supabase: SupabaseClient, profileId: string) {
   await assertCherryAccount(supabase, profileId);
   const before = await loadCherryXReview(supabase, profileId);
-  const prof = await supabase.from("profiles").select("x_username").eq("id", profileId).not("cherry_id", "is", null).maybeSingle();
+  const prof = await supabase
+    .from("profiles")
+    .select("x_username, ai_verification_notes")
+    .eq("id", profileId)
+    .not("cherry_id", "is", null)
+    .maybeSingle();
   if (prof.error) throwDb(prof.error, "load cherry profile for x unlock");
   const del = await supabase.from("cherry_x_profile_reviews").delete().eq("profile_id", profileId);
   if (del.error) throwDb(del.error, "unlock cherry x review");
+  const notes = ((prof.data as { ai_verification_notes?: Record<string, unknown> | null } | null)?.ai_verification_notes ??
+    {}) as Record<string, unknown>;
   const cleared = await supabase
     .from("profiles")
-    .update({ x_username: null })
+    .update({
+      x_username: null,
+      ai_verification_notes: clearCherryWalletOnlyEligibilityNotes(notes),
+    })
     .eq("id", profileId)
     .not("cherry_id", "is", null);
   if (cleared.error) throwDb(cleared.error, "clear cherry profile x_username");
