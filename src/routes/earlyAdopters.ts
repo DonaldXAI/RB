@@ -43,6 +43,7 @@ import {
   releaseInviteReserve,
   reserveInviteReward,
 } from "../services/earlyAdoptersBetaBalance.js";
+import { cherryEaIdentity, cherryEaStatus, isCherryUser, EA_FOLLOWERS_MESSAGE } from "../services/cherryEaIdentity.js";
 
 const router = Router();
 const InviteId = z.string().uuid();
@@ -243,7 +244,17 @@ router.post("/apply", requireUser, eaApplyLimiter, async (req, res, next) => {
 
     const oauth = await supabase.from("ea_oauth_tokens").select("x_user_id, x_username, x_followers").eq("user_id", user.id).maybeSingle();
     if (oauth.error) throwDb(oauth.error, "load ea oauth");
-    if (!oauth.data) throw new HttpError(400, "Connect X via OAuth first");
+    // Cherry accounts have no X login: the pasted X profile link stands in for Connect X. The application stays pending review.
+    const cherryX = oauth.data ? null : await cherryEaIdentity(supabase, user.id);
+    if (!oauth.data && !cherryX) throw new HttpError(400, "Connect X via OAuth first");
+    // Cherry: a bio-code-proven X account stands in for Connect X, but only once it meets the same 500-follower rule.
+    if (cherryX && !cherryX.ready) {
+      if (cherryX.followersTooLow) throw new HttpError(403, EA_FOLLOWERS_MESSAGE);
+      throw new HttpError(503, "Could not check your X follower count. Please try again.");
+    }
+    const xIdentity = oauth.data
+      ? { x_oauth_user_id: oauth.data.x_user_id as string | null, x_username: oauth.data.x_username as string | null, x_followers: (oauth.data.x_followers ?? null) as number | null }
+      : { x_oauth_user_id: cherryX!.xUserId, x_username: cherryX!.handle, x_followers: cherryX!.followers };
 
     const walletRow = await supabase.from("profiles").select("wallet_address").eq("id", user.id).maybeSingle();
     if (walletRow.error) throwDb(walletRow.error, "load wallet");
@@ -262,9 +273,9 @@ router.post("/apply", requireUser, eaApplyLimiter, async (req, res, next) => {
       devices: body.devices,
       sample_feedback: body.sampleFeedback,
       optional_social_url: body.optionalSocialUrl ?? null,
-      x_oauth_user_id: oauth.data.x_user_id,
-      x_username: oauth.data.x_username,
-      x_followers: oauth.data.x_followers ?? null,
+      x_oauth_user_id: xIdentity.x_oauth_user_id,
+      x_username: xIdentity.x_username,
+      x_followers: xIdentity.x_followers,
       wallet_tx_count: walletCheck.txCount,
       wallet_first_tx_at: walletCheck.firstTxAt,
       rhive_usd_at_apply: rhiveUsd,
@@ -312,11 +323,13 @@ router.get("/apply/status", requireUser, async (req, res, next) => {
     if (oauth.error) throwDb(oauth.error, "load ea oauth");
     const tester = await loadTesterProfile(user.id);
     const rhiveApply = await loadEarlyAdopterRhiveApplySnapshot(user.id);
+    const cherryX = oauth.data ? null : await cherryEaIdentity(supabase, user.id, { allowMissing: true });
+    const xReady = Boolean(oauth.data) || Boolean(cherryX?.ready);
     const canApply =
       !tester &&
       app.data?.status !== "approved" &&
       app.data?.status !== "pending" &&
-      Boolean(oauth.data) &&
+      xReady &&
       rhiveApply.walletActivityOk &&
       rhiveApply.meetsRhiveMinimum &&
       (!app.data?.reapply_after || Date.parse(app.data.reapply_after as string) <= Date.now());
@@ -326,6 +339,11 @@ router.get("/apply/status", requireUser, async (req, res, next) => {
       application: app.data ?? null,
       testerProfile: tester ? { alias: `Tester #${String(tester.tester_number).padStart(3, "0")}`, isAvailable: tester.is_available } : null,
       xOAuthConnected: Boolean(oauth.data),
+      ...(cherryX !== null || (!oauth.data && (await isCherryUser(supabase, user.id)))
+        ? { cherryAccount: true, cherryXProfile: cherryX
+            ? { handle: cherryX.handle, status: cherryX.status, bioVerified: cherryX.bioVerified, followers: cherryX.followers, followersOk: cherryX.ready, followersTooLow: cherryX.followersTooLow }
+            : { handle: null, status: (await cherryEaStatus(supabase, user.id)), bioVerified: false, followers: null, followersOk: false, followersTooLow: false } }
+        : {}),
       rhiveApply,
       canSubmitApplication: canApply,
     });

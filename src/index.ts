@@ -16,6 +16,7 @@ import adminPublicRouter from "./routes/adminPublic.js";
 import adsRouter from "./routes/ads.js";
 import clickLinksRouter from "./routes/clickLinks.js";
 import eligibilityRouter from "./routes/eligibility.js";
+import eligibilityCherryRouter from "./routes/eligibilityCherry.js";
 import campaignsRouter from "./routes/campaigns.js";
 import foundersRouter from "./routes/founders.js";
 import projectsRouter from "./routes/projects.js";
@@ -95,6 +96,7 @@ app.post("/api/verify", requireUser, bountiesSubmitLimiter, bountySubmitHandler)
 app.post("/verify", requireUser, bountiesSubmitLimiter, bountySubmitHandler);
 app.use("/api/bounties", bountiesRouter);
 app.use("/api/raids", raidsRouter);
+app.use("/api/eligibility/cherry", eligibilityCherryRouter);
 app.use("/api/eligibility", eligibilityRouter);
 app.use("/api/founders", foundersRouter);
 app.use("/api/notifications", notificationsRouter);

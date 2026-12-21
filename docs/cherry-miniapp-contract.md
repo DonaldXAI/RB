@@ -55,10 +55,13 @@ to another row — that would allow session takeover.
 
 ## SQL
 
-Run once: `supabase/migrations/20261217_profiles_cherry_id.sql` (idempotent; also pointed
+1. Run once: `supabase/migrations/20261217_profiles_cherry_id.sql` (idempotent; also pointed
 from `sql/profiles_cherry_id.sql`). Adds nullable unique `profiles.cherry_id`,
 installs `profiles_block_cherry_id_client_update` (FORBIDDEN on client `cherry_id` changes),
 and `REVOKE UPDATE (cherry_id)` from `anon`/`authenticated`. Only service_role may set it.
+2. Then run once: `sql/SUPABASE_PASTE_cherry_bio_code.sql` (idempotent). Creates
+`cherry_eligibility` and `cherry_x_profile_reviews` and the related submission columns
+needed by `/api/eligibility/cherry*`. Do not run the zip Neon script.
 
 ## CORS
 
@@ -72,8 +75,8 @@ No new origins. Page origin stays `https://www.raidhive.xyz` (plus existing prod
 | Browse campaigns / callers / home | Yes (same as anonymous + signed-in reads) |
 | Signed-in API (`requireUser`) | Yes — Supabase session from Cherry |
 | Link payout wallet | Yes — from verified Cherry claims on first auth if empty, or `POST /api/account/wallet` |
-| Eligibility / RaidHive verified seal | Unchanged — still requires eligibility flow; Cherry does **not** auto-pass |
-| X follow / username gates for features that need them | Still need X where product requires it |
+| Eligibility / RaidHive verified seal | Cherry accounts use `/api/eligibility/cherry*` (bio-code X proof). They do **not** use the main-site X OAuth eligibility routes. Cherry does **not** auto-pass. |
+| X follow / username gates for features that need them | After the X profile is proven, `profiles.x_username` is stored the same way as on the main site |
 | Payouts | Still need linked wallet + existing payout gates (not weakened) |
 
 Wallet: set only from **verified** launch-token claims (`payment_wallet ?? sub`). Existing linked wallet is not overwritten. One-wallet exclusivity remains **409**.

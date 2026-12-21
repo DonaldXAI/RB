@@ -26,6 +26,7 @@ import {
 import { logSecurityEvent } from "../lib/securityEventLog.js";
 import { rhiveBalanceForEligibilityRecheck } from "../services/eligibilityXRecheck.js";
 import { getRecentUserTweets, getUserProfile } from "../services/twitter.js";
+import { profileIsCherryAccount } from "../services/cherryEligibility.js";
 
 const router = Router();
 router.use(requireUser);
@@ -144,6 +145,10 @@ router.post("/complete-wallet", async (req, res, next) => {
   try {
     const user = currentUser(req);
     parseBody(z.object({}).strict(), req.body ?? {});
+    // Cherry accounts never finish the X wallet step (that would set X verification).
+    if (await profileIsCherryAccount(supabase, user.id)) {
+      throw new HttpError(403, "Cherry accounts use the Cherry eligibility check.", { code: "CHERRY_ACCOUNT" });
+    }
     const result = await completeEligibilityAfterWallet(user.id);
     const profileBadges = buildProfileBadges(
       result.profile.x_badge_type as string | null,
@@ -208,6 +213,12 @@ router.post("/verify", eligibilityVerifyLimiter, async (req, res, next) => {
         rhiveRecheck: timing.rhiveRecheck,
       });
       return;
+    }
+
+    // Cherry mini app accounts use the separate Cherry check (/api/eligibility/cherry).
+    // X-only profiles have no cherry_id, so their X check is unchanged.
+    if (await profileIsCherryAccount(supabase, user.id)) {
+      throw new HttpError(403, "Cherry accounts use the Cherry eligibility check.", { code: "CHERRY_ACCOUNT" });
     }
 
     const xUsername = profile.x_username?.trim();
