@@ -1,5 +1,5 @@
 -- Cherry mini-app deploy script.
 -- Canonical DDL lives in:
---   sql/SUPABASE_PASTE_cherry_bio_code.sql
+--   supabase/migrations/20261218_cherry_bio_code.sql
 --
 -- Paste/run that file in the Supabase SQL Editor (idempotent).
