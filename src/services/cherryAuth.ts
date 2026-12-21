@@ -6,6 +6,7 @@ import {
 } from "@cherrydotfun/miniapp-sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { assertWalletAddress, createEphemeralSupabase, HttpError, throwDb } from "../config.js";
+import { fetchCherryAccountCreatedAt, recordCherryAccountCreatedAt } from "./cherryEligibility.js";
 
 /** Exact contract Part B (raidhive frontend) expects from POST /api/auth/cherry. */
 export type CherrySessionPayload = {
@@ -29,6 +30,14 @@ export type CherryAuthDeps = {
    * never receives a user session in memory.
    */
   createSessionClient?: () => SupabaseClient;
+  /**
+   * Reads the person's Cherry account creation date for Cherry eligibility.
+   * Defaults to GET https://chat.cherry.fun/api/miniapp/me with the verified launch token.
+   */
+  fetchCherryCreatedAt?: (
+    launchToken: string,
+    expectedCherryId: string | null,
+  ) => Promise<{ ok: boolean; createdAt: string | null }>;
 };
 
 type ProfileRow = {
@@ -392,6 +401,14 @@ export async function exchangeCherryLaunchToken(
   }
 
   const profile = await findOrCreateCherryProfile(deps, claims);
+  // Cherry eligibility: store the Cherry account creation date read by this backend.
+  // Started alongside session creation; a failure never blocks sign-in.
+  const cherryClaims = claims as { cherry_id?: string };
+  const cherryCreatedAtRead = (
+    deps.fetchCherryCreatedAt ??
+    ((launchToken: string, expectedCherryId: string | null) =>
+      fetchCherryAccountCreatedAt(launchToken, { expectedCherryId }))
+  )(token, cherryClaims.cherry_id?.trim() || null).catch(() => ({ ok: false, createdAt: null }));
   // Use the existing auth user's email (not a recomputed cherryAuthEmail).
   const email = await authEmailForProfile(deps.supabase, profile.id);
   const session = await issueSupabaseSession(
@@ -399,6 +416,7 @@ export async function exchangeCherryLaunchToken(
     email,
     deps.createSessionClient ?? createEphemeralSupabase,
   );
+  await recordCherryAccountCreatedAt(deps.supabase, profile.id, await cherryCreatedAtRead);
 
   return {
     ok: true,

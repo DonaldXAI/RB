@@ -13,6 +13,7 @@ export type {
 } from "./xOfficial.js";
 
 export {
+  fetchTweetAuthorIdOfficial,
   fetchTweetTextOfficial,
   fetchXOEmbed,
   getRecentUserTweets,

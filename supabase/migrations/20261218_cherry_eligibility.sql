@@ -1,0 +1,4 @@
+-- Superseded. The Cherry eligibility table is created by:
+--   supabase/migrations/20261218_cherry_bio_code.sql
+--
+-- Run that one migration once. This file is kept only so an older path still resolves.

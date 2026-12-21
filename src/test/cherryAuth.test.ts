@@ -387,6 +387,7 @@ describe("Cherry auth exchange (Part B response shape)", () => {
       appId: APP_ID,
       verifyOptions: { jwks: keys.jwks },
       createSessionClient: () => ephemeralSessionClient() as never,
+      fetchCherryCreatedAt: async () => ({ ok: false, createdAt: null }),
     });
 
     assert.deepEqual(Object.keys(first).sort(), ["ok", "profileId", "session", "xLinked"].sort());
@@ -408,6 +409,7 @@ describe("Cherry auth exchange (Part B response shape)", () => {
       appId: APP_ID,
       verifyOptions: { jwks: keys.jwks },
       createSessionClient: () => ephemeralSessionClient() as never,
+      fetchCherryCreatedAt: async () => ({ ok: false, createdAt: null }),
     });
 
     assert.equal(second.profileId, first.profileId);
@@ -445,6 +447,7 @@ describe("Cherry auth exchange (Part B response shape)", () => {
           appId: APP_ID,
           verifyOptions: { jwks: keys.jwks },
           createSessionClient: () => ephemeralSessionClient() as never,
+      fetchCherryCreatedAt: async () => ({ ok: false, createdAt: null }),
         }),
       (err: unknown) => err instanceof HttpError && err.status === 409,
     );
@@ -485,6 +488,7 @@ describe("Cherry auth exchange (Part B response shape)", () => {
           appId: APP_ID,
           verifyOptions: { jwks: keys.jwks },
           createSessionClient: () => ephemeralSessionClient() as never,
+      fetchCherryCreatedAt: async () => ({ ok: false, createdAt: null }),
         }),
       (err: unknown) => err instanceof HttpError && err.status === 403,
     );
@@ -535,6 +539,7 @@ describe("Cherry auth exchange (Part B response shape)", () => {
             appId: APP_ID,
             verifyOptions: { jwks: keys.jwks },
             createSessionClient: () => ephemeralSessionClient() as never,
+      fetchCherryCreatedAt: async () => ({ ok: false, createdAt: null }),
           }),
         (err: unknown) =>
           err instanceof HttpError &&

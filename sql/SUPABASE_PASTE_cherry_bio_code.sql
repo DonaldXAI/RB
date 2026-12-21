@@ -1,0 +1,5 @@
+-- Cherry mini-app bio-code schema. Canonical DDL lives in:
+--   supabase/migrations/20261218_cherry_bio_code.sql
+--
+-- Paste/run that migration file in the Supabase SQL Editor (idempotent).
+-- It includes cherry_id, cherry_eligibility, cherry_x_profile_reviews, and submissions pending.

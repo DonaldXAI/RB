@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { AD_VISIBLE_SLOT_COUNT, asUsdc, HttpError, parseBody, parseParams, supabase, throwDb, VESTING_HOURS } from "../config.js";
 import { logAdminAction, logAdminActionOrThrow } from "../middleware/audit.js";
+import { adminUnlockCherryXLink, loadCherryXReview } from "../services/cherryXProfile.js";
 import { requireAdmin } from "../middleware/adminAuth.js";
 import { verifyBatchPayoutTx } from "../services/helius.js";
 import { resendCampaignFundedBroadcast } from "../services/campaignBroadcasts.js";
@@ -141,7 +142,29 @@ router.get("/users", async (req, res, next) => {
       count: rows.data?.length ?? 0,
     });
     const users = (rows.data ?? []).map((row) => mapAdminUser(row as Parameters<typeof mapAdminUser>[0]));
-    res.json({ ok: true, users });
+    // Cherry accounts: mark them and whether their X profile link is locked, for the support unlock button.
+    const ids = users.map((u) => u.profileId);
+    const cherryInfo = new Map<string, { cherryXHandle: string | null; cherryXLocked: boolean }>();
+    if (ids.length > 0) {
+      const cherryRows = await supabase.from("profiles").select("id, cherry_id").in("id", ids).not("cherry_id", "is", null);
+      if (!cherryRows.error) {
+        for (const row of (cherryRows.data ?? []) as { id: string }[]) cherryInfo.set(row.id, { cherryXHandle: null, cherryXLocked: false });
+        for (const id of cherryInfo.keys()) {
+          const review = await loadCherryXReview(supabase, id).catch(() => null);
+          cherryInfo.set(id, {
+            cherryXHandle: review?.x_handle ?? null,
+            cherryXLocked: Boolean(review && (review.status === "approved" || review.bio_verified_at)),
+          });
+        }
+      }
+    }
+    res.json({
+      ok: true,
+      users: users.map((u) => {
+        const info = cherryInfo.get(u.profileId);
+        return info ? { ...u, cherryAccount: true, ...info } : { ...u, cherryAccount: false };
+      }),
+    });
   } catch (error) {
     next(error);
   }
@@ -378,6 +401,27 @@ router.post("/submissions/override", async (req, res, next) => {
         body.decision === "approve"
           ? "Submission verified; payout enters vesting window."
           : "Submission rejected and raider strike applied per policy.",
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * POST /api/admin/users/cherry-x-unlock { userId }
+ * Support unlock of a Cherry user's locked X profile link, so they can paste a new one.
+ * Cherry accounts only; same admin auth as the other user actions; logged to admin_audit_logs.
+ */
+router.post("/users/cherry-x-unlock", async (req, res, next) => {
+  try {
+    const body = parseBody(z.object({ userId: z.string().uuid() }), req.body);
+    const result = await adminUnlockCherryXLink(supabase, body.userId);
+    await logAdminActionOrThrow(req, "users.cherry_x_unlock", "profile", body.userId, result);
+    res.json({
+      ok: true,
+      profileId: body.userId,
+      ...result,
+      message: "X profile link unlocked. The user can paste a new X profile link and verify it with a new bio code.",
     });
   } catch (error) {
     next(error);
