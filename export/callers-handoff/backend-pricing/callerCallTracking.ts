@@ -78,6 +78,14 @@ export function evaluateCallerRug(input: {
   if (input.hasLiveMarket && liq < 2_000 && input.minutesSinceCall > 60 && current < entry * 0.5) {
     return true;
   }
+  /** Dead pool: last printed MC can stay high after liquidity is gone (LUCI / TRANSLAN). */
+  if (
+    input.minutesSinceCall > 60 &&
+    input.liquidityUsd !== null &&
+    liq < MARKET_RULES.minLiquidityUsd
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -290,7 +298,15 @@ export async function reconcileCallerCallPrices(options?: {
   const rows = await query;
   if (rows.error) throwDb(rows.error, "load calls for price reconcile");
 
-  const list = (rows.data ?? []) as CallRow[];
+  const list = ((rows.data ?? []) as CallRow[]).slice().sort((a, b) => {
+    /** Chart budget is finite: unpriced rows and current_mc=0 rows go first so they are not starved. */
+    const rank = (r: CallRow) => {
+      if (isPlaceholderEntryMc(Number(r.entry_mc))) return 0;
+      if (!(Number(r.current_mc) > 0)) return 1;
+      return 2;
+    };
+    return rank(a) - rank(b);
+  });
   if (!list.length) {
     return {
       updated: 0,
@@ -410,7 +426,8 @@ export async function reconcileCallerCallPrices(options?: {
       }
       if (bounds.attempted) chartAttemptedThisPass = true;
       const chartEntry = bounds.entryMc;
-      if (chartEntry && chartEntry > 0) {
+      /** Ignore placeholder-sized chart opens: a bad supply/pool read must not wipe a real stored entry. */
+      if (chartEntry && chartEntry > 2 && !isPlaceholderEntryMc(chartEntry)) {
         const chartPeak = bounds.peakMc ?? 0;
         const chartPeakTrusted =
           chartPeak > chartEntry * 1.001 && !peakLooksFake(chartEntry, chartPeak);
@@ -531,12 +548,14 @@ export async function reconcileCallerCallPrices(options?: {
         live !== undefined &&
         live.marketCapUsd >= minSpotMc &&
         (live.source === "dexscreener" ||
-          (live.liquidityUsd !== null && live.liquidityUsd >= MARKET_RULES.minLiquidityUsd));
-      if (liveSpotOk) {
-        currentMc = live!.marketCapUsd;
-        spotSource = live!.source;
-        spotPairAddress = live!.pairAddress ?? null;
-        if (live!.source === "dexscreener") dexSpotOnly += 1;
+          (live.source === "jupiter" &&
+            live.liquidityUsd !== null &&
+            live.liquidityUsd >= MARKET_RULES.minLiquidityUsd));
+      if (liveSpotOk && live && (live.source === "dexscreener" || live.source === "jupiter")) {
+        currentMc = live.marketCapUsd;
+        spotSource = live.source;
+        spotPairAddress = live.pairAddress ?? null;
+        if (live.source === "dexscreener") dexSpotOnly += 1;
       } else if (outcome?.status !== "transport_error") {
         /** The batch lookup already asked DexScreener + Jupiter: no verified market for this mint. */
         currentMc = 0;
@@ -567,6 +586,11 @@ export async function reconcileCallerCallPrices(options?: {
         currentMc = dexMc.marketCapUsd;
         dexSpotOnly += 1;
       }
+    }
+
+    if (!isPlaceholderEntryMc(entryMc) && !(currentMc > 0) && priorCurrentMc > 0) {
+      /** Never persist current_mc = 0 on a priced call: keep the last positive current. */
+      currentMc = priorCurrentMc;
     }
 
     if (isPlaceholderEntryMc(entryMc)) {

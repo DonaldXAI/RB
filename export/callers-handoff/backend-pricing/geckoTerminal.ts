@@ -166,6 +166,38 @@ const poolsCache = new Map<string, { pools: GtPool[]; expiresAt: number }>();
 
 export type PoolsOutcome = { status: "ok"; pools: GtPool[] } | { status: "error" };
 
+export type GtSpot = {
+  priceUsd: number;
+  reserveUsd: number;
+  poolAddress: string;
+};
+
+/**
+ * Latest USD price of the mint from its highest-reserve base-side pool (token endpoint).
+ * Used only as a current-MC fallback when DexScreener and Jupiter have no market.
+ */
+export async function fetchTokenSpotFromGecko(mint: string): Promise<
+  { status: "ok"; spot: GtSpot } | { status: "unavailable" } | { status: "error" }
+> {
+  const ca = mint.trim();
+  if (!isValidSolanaMint(ca)) return { status: "unavailable" };
+  const res = await gtGet<{
+    data?: { attributes?: { price_usd?: string | number | null } };
+  }>("/networks/solana/tokens/" + encodeURIComponent(ca), {});
+  if (res.status === "error") return { status: "error" };
+  const pools = await fetchTokenPools(ca);
+  if (pools.status === "error") return { status: "error" };
+  const main = pools.pools[0];
+  if (!main) return { status: "unavailable" };
+  const raw = res.status === "ok" ? res.data.data?.attributes?.price_usd : null;
+  const priceUsd = typeof raw === "number" ? raw : Number(raw);
+  if (!(priceUsd > 0) || !Number.isFinite(priceUsd)) return { status: "unavailable" };
+  return {
+    status: "ok",
+    spot: { priceUsd, reserveUsd: main.reserveUsd, poolAddress: main.address },
+  };
+}
+
 /**
  * Solana pools where this mint is the BASE token (GeckoTerminal top pools, page 1), highest reserve first.
  * Pools where the mint is only the quote side (e.g. "AS / PUMPC") are ignored: they price the other token.

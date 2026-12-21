@@ -16,8 +16,9 @@ import {
 } from "./dexscreenerMc.js";
 import { fetchJupiterPricesBatch } from "./jupiterPrice.js";
 import { fetchMintInfos, type MintInfoOutcome } from "./heliusMint.js";
+import { fetchTokenSpotFromGecko } from "./geckoTerminal.js";
 
-export type CallerMarketSource = "dexscreener" | "jupiter";
+export type CallerMarketSource = "dexscreener" | "jupiter" | "geckoterminal";
 
 export type CallerTokenSnapshot = {
   tokenCa: string;
@@ -100,11 +101,7 @@ export async function fetchCallerMarketBatchWithOutcomes(
     for (const ca of needJupiter) {
       const dexDown = dex.get(ca)?.status === "transport_error";
       const mint = mintInfos.get(ca);
-      if (jup === null) {
-        out.set(ca, { status: "transport_error" });
-        continue;
-      }
-      const row = jup.get(ca);
+      const row = jup?.get(ca);
       const mc = row ? mcFromPrice(row.usdPrice, mint) : null;
       if (row && mc) {
         out.set(ca, {
@@ -126,8 +123,40 @@ export async function fetchCallerMarketBatchWithOutcomes(
         });
         continue;
       }
-      /** Jupiter priced it but Helius supply failed, or Dex itself failed: transient, keep stored values. */
-      if ((row && mint?.status === "transport_error") || dexDown) {
+      /**
+       * Dex + Jupiter have no usable MC (dead / delisted tokens). GeckoTerminal pool price × supply
+       * still gives a current MC so tracked rows do not freeze at 0 or a stale launch MC.
+       */
+      const gecko = await fetchTokenSpotFromGecko(ca);
+      if (gecko.status === "error") {
+        out.set(ca, { status: "transport_error" });
+        continue;
+      }
+      if (gecko.status === "ok") {
+        const geckoMc = mcFromPrice(gecko.spot.priceUsd, mint);
+        if (geckoMc) {
+          out.set(ca, {
+            status: "ok",
+            snapshot: {
+              tokenCa: ca,
+              symbol: null,
+              name: null,
+              marketCapUsd: geckoMc,
+              priceUsd: gecko.spot.priceUsd,
+              liquidityUsd: gecko.spot.reserveUsd > 0 ? gecko.spot.reserveUsd : 0,
+              pairAddress: gecko.spot.poolAddress,
+              pairCreatedAt: null,
+              source: "geckoterminal",
+              supply: mint?.status === "ok" ? mint.info.supply : null,
+              mintAuthorityRevoked: mint?.status === "ok" ? mint.info.mintAuthorityRevoked : null,
+              freezeAuthorityRevoked: mint?.status === "ok" ? mint.info.freezeAuthorityRevoked : null,
+            },
+          });
+          continue;
+        }
+      }
+      /** Jupiter priced it but Helius supply failed, or Dex/Jupiter transport failed: keep stored values. */
+      if ((row && mint?.status === "transport_error") || dexDown || jup === null) {
         out.set(ca, { status: "transport_error" });
       } else {
         out.set(ca, { status: "unavailable" });

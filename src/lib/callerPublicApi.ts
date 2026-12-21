@@ -110,7 +110,13 @@ export function mapCallRow(
   const peakMc = priceUnavailable ? null : storedPeakMc;
   const spot = priceUnavailable ? verifiedSpot(row, storedCurrentMc) : null;
   const spotCurrentMcOnly = spot !== null;
-  const currentMc = priceUnavailable ? (spot ? storedCurrentMc : null) : storedCurrentMc;
+  const currentMc = priceUnavailable
+    ? spot
+      ? storedCurrentMc
+      : null
+    : storedCurrentMc > 0
+      ? storedCurrentMc
+      : null;
   const peakMultiple =
     priceUnavailable || !(storedEntryMc > 0) ? null : storedPeakMc / storedEntryMc;
   const tokenCa = row.token_ca as string;
