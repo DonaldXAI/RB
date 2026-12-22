@@ -204,7 +204,14 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     profiles: Map<string, Record<string, unknown>>;
     authUsers: Map<string, string>;
     emailByUserId: Map<string, string>;
-    counters: { createUserCalls: number; profileInserts: number; sharedVerifyOtpCalls: number };
+    counters: {
+      createUserCalls: number;
+      profileInserts: number;
+      sharedVerifyOtpCalls: number;
+      generateLinkCalls?: number;
+      generateLinkCreatedUsers?: number;
+      deleteUserCalls?: number;
+    };
     /** Optional app_metadata by user id (defaults to Cherry-provisioned). */
     appMetaByUserId?: Map<string, Record<string, unknown>>;
   }) {
@@ -300,9 +307,16 @@ describe("Cherry auth exchange (Part B response shape)", () => {
       auth: {
         admin: {
           async generateLink({ email }: { email: string }) {
-            const id = authUsers.get(email);
+            counters.generateLinkCalls = (counters.generateLinkCalls ?? 0) + 1;
+            let id = authUsers.get(email);
+            // Live GoTrue creates a missing user for admin magiclink. The old mock
+            // returned "User not found", which hid the first-sign-in 409.
             if (!id) {
-              return { data: { user: null, properties: null }, error: { message: "User not found" } };
+              id = randomUUID();
+              authUsers.set(email, id);
+              emailByUserId.set(id, email);
+              appMetaByUserId.set(id, { provider: "email", providers: ["email"] });
+              counters.generateLinkCreatedUsers = (counters.generateLinkCreatedUsers ?? 0) + 1;
             }
             return {
               data: {
@@ -312,11 +326,32 @@ describe("Cherry auth exchange (Part B response shape)", () => {
               error: null,
             };
           },
+          async listUsers(params?: { page?: number; perPage?: number }) {
+            const page = params?.page ?? 1;
+            const perPage = params?.perPage ?? 50;
+            const users = [...emailByUserId.entries()].map(([id, email]) => ({
+              id,
+              email,
+              app_metadata:
+                appMetaByUserId.get(id) ?? { provider: "cherry", providers: ["cherry"] },
+            }));
+            const start = (page - 1) * perPage;
+            return {
+              data: { users: users.slice(start, start + perPage) },
+              error: null,
+            };
+          },
           async createUser(attrs: {
             email: string;
             app_metadata?: Record<string, unknown>;
           }) {
             counters.createUserCalls += 1;
+            if (authUsers.has(attrs.email)) {
+              return {
+                data: { user: null },
+                error: { message: "already registered", status: 422 },
+              };
+            }
             authUsers.set(attrs.email, profileId);
             emailByUserId.set(profileId, attrs.email);
             appMetaByUserId.set(
@@ -331,6 +366,34 @@ describe("Cherry auth exchange (Part B response shape)", () => {
             const app_metadata =
               appMetaByUserId.get(id) ?? { provider: "cherry", providers: ["cherry"] };
             return { data: { user: { id, email, app_metadata } }, error: null };
+          },
+          async updateUserById(
+            id: string,
+            attrs: { app_metadata?: Record<string, unknown> },
+          ) {
+            const email = emailByUserId.get(id);
+            if (!email) return { data: { user: null }, error: { message: "not found" } };
+            if (attrs.app_metadata) appMetaByUserId.set(id, attrs.app_metadata);
+            return {
+              data: {
+                user: {
+                  id,
+                  email,
+                  app_metadata:
+                    appMetaByUserId.get(id) ?? { provider: "cherry", providers: ["cherry"] },
+                },
+              },
+              error: null,
+            };
+          },
+          async deleteUser(id: string) {
+            counters.deleteUserCalls = (counters.deleteUserCalls ?? 0) + 1;
+            const email = emailByUserId.get(id);
+            if (email) authUsers.delete(email);
+            emailByUserId.delete(id);
+            appMetaByUserId.delete(id);
+            profiles.delete(id);
+            return { data: { user: { id } }, error: null };
           },
         },
         async verifyOtp() {
@@ -415,14 +478,193 @@ describe("Cherry auth exchange (Part B response shape)", () => {
     assert.equal(second.profileId, first.profileId);
     assert.equal(counters.createUserCalls, 1);
     assert.equal(counters.profileInserts, 1);
+    assert.equal(counters.generateLinkCreatedUsers ?? 0, 0);
+  });
+
+  it("does not 409 on first sign-in when magic-link lookup would create the user", async () => {
+    const profileId = randomUUID();
+    const cherryKey = "stable-person-first-login";
+    const counters = {
+      createUserCalls: 0,
+      profileInserts: 0,
+      sharedVerifyOtpCalls: 0,
+      generateLinkCalls: 0,
+      generateLinkCreatedUsers: 0,
+    };
+    const profiles = new Map<string, Record<string, unknown>>();
+    const authUsers = new Map<string, string>();
+    const emailByUserId = new Map<string, string>();
+    const supabase = buildMockSupabase({
+      profileId,
+      profiles,
+      authUsers,
+      emailByUserId,
+      counters,
+    });
+    const token = await signLaunchToken(keys.privateKey, {
+      cherry_id: cherryKey,
+      sub: WALLET,
+    });
+
+    const result = await exchangeCherryLaunchToken(token, {
+      supabase: supabase as never,
+      appId: APP_ID,
+      verifyOptions: { jwks: keys.jwks },
+      createSessionClient: () => ephemeralSessionClient() as never,
+      fetchCherryCreatedAt: async () => ({ ok: false, createdAt: null }),
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.profileId, profileId);
+    assert.equal(counters.createUserCalls, 1);
+    assert.equal(counters.generateLinkCreatedUsers, 0);
+    assert.equal(counters.generateLinkCalls, 1);
+    assert.equal(authUsers.get(cherryAuthEmail(cherryKey)), profileId);
+  });
+
+  it("recovers an unused non-Cherry orphan on the synthetic email", async () => {
+    const orphanId = randomUUID();
+    const profileId = randomUUID();
+    const cherryKey = "stable-person-orphan";
+    const email = cherryAuthEmail(cherryKey);
+    const counters = {
+      createUserCalls: 0,
+      profileInserts: 0,
+      sharedVerifyOtpCalls: 0,
+      generateLinkCreatedUsers: 0,
+      deleteUserCalls: 0,
+    };
+    const profiles = new Map<string, Record<string, unknown>>([
+      [
+        orphanId,
+        {
+          id: orphanId,
+          cherry_id: null,
+          wallet_address: null,
+          x_username: null,
+          is_banned: false,
+        },
+      ],
+    ]);
+    const authUsers = new Map<string, string>([[email, orphanId]]);
+    const emailByUserId = new Map<string, string>([[orphanId, email]]);
+    const appMetaByUserId = new Map<string, Record<string, unknown>>([
+      [orphanId, { provider: "email", providers: ["email"] }],
+    ]);
+    const supabase = buildMockSupabase({
+      profileId,
+      profiles,
+      authUsers,
+      emailByUserId,
+      counters,
+      appMetaByUserId,
+    });
+    const token = await signLaunchToken(keys.privateKey, {
+      cherry_id: cherryKey,
+      sub: WALLET,
+    });
+
+    const result = await exchangeCherryLaunchToken(token, {
+      supabase: supabase as never,
+      appId: APP_ID,
+      verifyOptions: { jwks: keys.jwks },
+      createSessionClient: () => ephemeralSessionClient() as never,
+      fetchCherryCreatedAt: async () => ({ ok: false, createdAt: null }),
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.profileId, profileId);
+    assert.equal(counters.deleteUserCalls, 1);
+    assert.equal(counters.createUserCalls, 1);
+    assert.equal(counters.generateLinkCreatedUsers, 0);
+    assert.equal(authUsers.has(email), true);
+    assert.equal(authUsers.get(email), profileId);
+    assert.equal(emailByUserId.has(orphanId), false);
+    assert.equal(profiles.has(orphanId), false);
+  });
+
+  it("does not adopt a non-Cherry user on a different mailbox", async () => {
+    const otherId = randomUUID();
+    const profileId = randomUUID();
+    const cherryKey = "stable-person-other-mailbox";
+    const otherEmail = "person@example.com";
+    const counters = {
+      createUserCalls: 0,
+      profileInserts: 0,
+      sharedVerifyOtpCalls: 0,
+      deleteUserCalls: 0,
+    };
+    const profiles = new Map<string, Record<string, unknown>>([
+      [
+        otherId,
+        {
+          id: otherId,
+          cherry_id: null,
+          wallet_address: null,
+          x_username: "other",
+          is_banned: false,
+        },
+      ],
+    ]);
+    const authUsers = new Map<string, string>([[otherEmail, otherId]]);
+    const emailByUserId = new Map<string, string>([[otherId, otherEmail]]);
+    const appMetaByUserId = new Map<string, Record<string, unknown>>([
+      [otherId, { provider: "email", providers: ["email"] }],
+    ]);
+    const supabase = buildMockSupabase({
+      profileId,
+      profiles,
+      authUsers,
+      emailByUserId,
+      counters,
+      appMetaByUserId,
+    });
+    const token = await signLaunchToken(keys.privateKey, {
+      cherry_id: cherryKey,
+      sub: WALLET,
+    });
+
+    const result = await exchangeCherryLaunchToken(token, {
+      supabase: supabase as never,
+      appId: APP_ID,
+      verifyOptions: { jwks: keys.jwks },
+      createSessionClient: () => ephemeralSessionClient() as never,
+      fetchCherryCreatedAt: async () => ({ ok: false, createdAt: null }),
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.profileId, profileId);
+    assert.equal(counters.createUserCalls, 1);
+    assert.equal(counters.deleteUserCalls ?? 0, 0);
+    assert.equal(authUsers.get(otherEmail), otherId);
+    assert.equal(emailByUserId.get(otherId), otherEmail);
+    assert.deepEqual(appMetaByUserId.get(otherId), { provider: "email", providers: ["email"] });
+    assert.equal(profiles.get(otherId)?.x_username, "other");
+    assert.equal(authUsers.get(cherryAuthEmail(cherryKey)), profileId);
   });
 
   it("rejects squatted synthetic emails that are not Cherry-provisioned", async () => {
     const squatterId = randomUUID();
     const cherryKey = "stable-person-squat";
     const email = cherryAuthEmail(cherryKey);
-    const counters = { createUserCalls: 0, profileInserts: 0, sharedVerifyOtpCalls: 0 };
-    const profiles = new Map<string, Record<string, unknown>>();
+    const counters = {
+      createUserCalls: 0,
+      profileInserts: 0,
+      sharedVerifyOtpCalls: 0,
+      deleteUserCalls: 0,
+    };
+    const profiles = new Map<string, Record<string, unknown>>([
+      [
+        squatterId,
+        {
+          id: squatterId,
+          cherry_id: null,
+          wallet_address: null,
+          x_username: "squatter",
+          is_banned: false,
+        },
+      ],
+    ]);
     const authUsers = new Map<string, string>([[email, squatterId]]);
     const emailByUserId = new Map<string, string>([[squatterId, email]]);
     const appMetaByUserId = new Map<string, Record<string, unknown>>([
@@ -452,7 +694,9 @@ describe("Cherry auth exchange (Part B response shape)", () => {
       (err: unknown) => err instanceof HttpError && err.status === 409,
     );
     assert.equal(counters.createUserCalls, 0);
+    assert.equal(counters.deleteUserCalls ?? 0, 0);
     assert.equal(counters.sharedVerifyOtpCalls, 0);
+    assert.equal(authUsers.get(email), squatterId);
   });
 
   it("blocks banned sub-keyed profiles even when a later cherry_id appears", async () => {
