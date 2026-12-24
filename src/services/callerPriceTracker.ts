@@ -25,7 +25,7 @@ export type CallerPriceSnapshot = CallerTokenSnapshot & {
 };
 
 export const CALLER_PRICE_TRACKING_NOTE =
-  "Current MC from DexScreener (Jupiter as backup) using on-chain supply. Entry/peak from GeckoTerminal pool price candles x on-chain supply at call time.";
+  "Current MC from DexScreener (Jupiter, then GeckoTerminal pool price) using on-chain supply. Entry/peak from GeckoTerminal pool price candles x on-chain supply at call time.";
 
 export async function fetchCallerTokenPrice(tokenCa: string): Promise<CallerPriceSnapshot> {
   const snap = await fetchCallerMarketSnapshot(tokenCa);

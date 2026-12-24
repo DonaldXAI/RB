@@ -279,6 +279,13 @@ export async function chartPeakForPricedCall(input: {
   if (!res.candles.length) return { peakMc: 0, winEligibleSinceIso: null, attempted: true };
   const since = pickCandlesSinceCall(res.candles, calledUnix, tf.seconds);
   const chartEntry = since[0]!.open;
+  /**
+   * A stored entry on a different basis (1m open, old supply, stale seed) must not inherit the
+   * chart multiple. max: 5m open ~$48k, stored entry ~$223k, 7.56× applied to $223k → fake $1.7M peak.
+   */
+  if (!(chartEntry > 0) || entryBasisMismatch(input.storedEntryMc, chartEntry)) {
+    return { peakMc: 0, winEligibleSinceIso: null, attempted: true };
+  }
   const analyzed = analyzeMcapCandles(since, chartEntry);
   let chartPeak = analyzed.peakMc;
   if (chartPeak <= chartEntry * 1.001) chartPeak = confirmedWickPeak(since, chartEntry);
@@ -288,6 +295,13 @@ export async function chartPeakForPricedCall(input: {
   const peakMc = input.storedEntryMc * multiple;
   if (peakLooksFake(input.storedEntryMc, peakMc)) return { peakMc: 0, winEligibleSinceIso: null, attempted: true };
   return { peakMc: clampPeakMc(input.storedEntryMc, peakMc), winEligibleSinceIso: analyzed.winEligibleSinceIso, attempted: true };
+}
+
+function entryBasisMismatch(storedEntry: number, chartEntry: number): boolean {
+  if (!(storedEntry > 0) || !(chartEntry > 0)) return true;
+  const hi = Math.max(storedEntry, chartEntry);
+  const lo = Math.min(storedEntry, chartEntry);
+  return hi / lo > config.CALLER_CHART_ENTRY_MISMATCH_RATIO;
 }
 
 /** Dex seed / stale row: peak never raised above entry (current may have moved). */

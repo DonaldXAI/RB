@@ -1,6 +1,7 @@
 import { config } from "../config.js";
 import { resolveCallerAvatarUrl } from "./callerAvatar.js";
 import { MIN_TRACKED_ENTRY_MC_USD, entryLooksUnpriced } from "./callerUntracked.js";
+import { MARKET_RULES } from "./callerMarketRules.js";
 import {
   CALLER_PRICE_TRACKING_NOTE,
   CALLER_PRICE_TRACKING_RULE,
@@ -9,6 +10,18 @@ import {
 
 export function includeDemoRows(): boolean {
   return config.CALLERS_SHOW_DEMO === true;
+}
+
+/**
+ * Public "Now" for a priced call. Dust prints under the spot floor are hidden.
+ * A rug whose current MC is still above the 30% collapse line was marked from dead/low liquidity;
+ * that leftover pool print is not a live market (LUCI $281k with ~$0 liquidity).
+ */
+export function publicPricedCurrentMc(entryMc: number, storedCurrentMc: number, isRug: boolean): number | null {
+  if (!(storedCurrentMc > 0)) return null;
+  if (storedCurrentMc < Math.max(config.CALLER_SPOT_MC_MIN_USD, 3)) return null;
+  if (isRug && entryMc > 0 && storedCurrentMc > entryMc * MARKET_RULES.rugCurrentRatio) return null;
+  return storedCurrentMc;
 }
 
 export function jupiterSwapUrl(mint: string | null): string | null {
@@ -114,9 +127,7 @@ export function mapCallRow(
     ? spot
       ? storedCurrentMc
       : null
-    : storedCurrentMc > 0
-      ? storedCurrentMc
-      : null;
+    : publicPricedCurrentMc(storedEntryMc, storedCurrentMc, row.is_rug === true);
   const peakMultiple =
     priceUnavailable || !(storedEntryMc > 0) ? null : storedPeakMc / storedEntryMc;
   const tokenCa = row.token_ca as string;

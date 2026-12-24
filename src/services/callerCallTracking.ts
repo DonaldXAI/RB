@@ -172,7 +172,11 @@ function sanitizeUntrustedPeak(input: {
   }
 
   if (input.chartReplacedPeak) {
-    /** Never wipe a real stored peak: keep the higher of chart peak and trusted prior peak. */
+    /**
+     * Chart peak is the source of truth for this entry basis. Keeping a higher prior peak is only
+     * safe when the entry did not change; otherwise a scaled stale peak survives the rewrite.
+     */
+    if (!input.entryUnchanged) return cap(Math.max(input.storedPeak, floor));
     return cap(Math.max(input.storedPeak, priorTrusted, floor));
   }
 
@@ -188,6 +192,19 @@ function chartBackfillStillNeeded(input: {
 }): boolean {
   if (isPlaceholderEntryMc(input.entryMc)) return true;
   if (peakLooksFake(input.entryMc, input.peakMc)) return true;
+  /**
+   * Dead-token dust current plus a 2×+ stored peak: re-read the chart. A peak refresh can scale an
+   * old multiple onto a mismatched entry (max $223k × 7.56 → $1.7M) and then the row rugs, so the
+   * normal peak refresh never runs again.
+   */
+  if (
+    input.currentMc > 0 &&
+    input.currentMc < Math.max(config.CALLER_SPOT_MC_MIN_USD, 3) &&
+    input.entryMc > 0 &&
+    input.peakMc >= input.entryMc * 2
+  ) {
+    return true;
+  }
   return callNeedsChartPeakBackfill(input);
 }
 

@@ -44,6 +44,8 @@ export type GtPool = {
   baseMint: string;
   quoteMint: string | null;
   reserveUsd: number;
+  /** USD price of the base token on this pool; 0 when GeckoTerminal has no print. */
+  priceUsd: number;
   /** unix seconds, null when unknown */
   createdAt: number | null;
 };
@@ -149,13 +151,23 @@ async function gtGet<T>(path: string, query: Record<string, string | number> = {
 /* ------------------------------------------------------------------ pools */
 
 type GtPoolJson = {
-  attributes?: { address?: string; reserve_in_usd?: string | number | null; pool_created_at?: string | null };
+  attributes?: {
+    address?: string;
+    reserve_in_usd?: string | number | null;
+    pool_created_at?: string | null;
+    base_token_price_usd?: string | number | null;
+  };
   relationships?: {
     base_token?: { data?: { id?: string } };
     quote_token?: { data?: { id?: string } };
     dex?: { data?: { id?: string } };
   };
 };
+
+function positiveUsd(raw: string | number | null | undefined): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
 function stripNetwork(id: string | undefined): string | null {
   if (!id) return null;
@@ -173,7 +185,9 @@ export type GtSpot = {
 };
 
 /**
- * Latest USD price of the mint from its highest-reserve base-side pool (token endpoint).
+ * Latest USD price of the mint from its highest-reserve base-side pool.
+ * Token `price_usd` is preferred; when that field is empty, the pool's own
+ * `base_token_price_usd` is used (Vibed / delisted mints often have a pool print and a null token price).
  * Used only as a current-MC fallback when DexScreener and Jupiter have no market.
  */
 export async function fetchTokenSpotFromGecko(mint: string): Promise<
@@ -187,14 +201,14 @@ export async function fetchTokenSpotFromGecko(mint: string): Promise<
   if (res.status === "error") return { status: "error" };
   const pools = await fetchTokenPools(ca);
   if (pools.status === "error") return { status: "error" };
-  const main = pools.pools[0];
-  if (!main) return { status: "unavailable" };
-  const raw = res.status === "ok" ? res.data.data?.attributes?.price_usd : null;
-  const priceUsd = typeof raw === "number" ? raw : Number(raw);
-  if (!(priceUsd > 0) || !Number.isFinite(priceUsd)) return { status: "unavailable" };
+  const priced = pools.pools.find((p) => p.priceUsd > 0) ?? pools.pools[0];
+  if (!priced) return { status: "unavailable" };
+  const tokenPrice = res.status === "ok" ? positiveUsd(res.data.data?.attributes?.price_usd) : 0;
+  const priceUsd = tokenPrice > 0 ? tokenPrice : priced.priceUsd;
+  if (!(priceUsd > 0)) return { status: "unavailable" };
   return {
     status: "ok",
-    spot: { priceUsd, reserveUsd: main.reserveUsd, poolAddress: main.address },
+    spot: { priceUsd, reserveUsd: priced.reserveUsd, poolAddress: priced.address },
   };
 }
 
@@ -232,6 +246,7 @@ export async function fetchTokenPools(mint: string): Promise<PoolsOutcome> {
       baseMint,
       quoteMint: stripNetwork(row.relationships?.quote_token?.data?.id),
       reserveUsd: Number.isFinite(reserve) && reserve > 0 ? reserve : 0,
+      priceUsd: positiveUsd(row.attributes?.base_token_price_usd),
       createdAt: Number.isFinite(createdMs) ? Math.floor(createdMs / 1000) : null,
     });
   }
